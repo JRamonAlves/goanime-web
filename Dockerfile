@@ -8,7 +8,8 @@ COPY bridge/go.mod bridge/go.sum ./
 RUN go mod download
 COPY bridge/ ./
 # O spike compilou e rodou com CGO_ENABLED=0 (o sqlite não é usado nos caminhos do bridge).
-RUN CGO_ENABLED=0 go build -p 2 -trimpath -ldflags='-s -w' -o /out/goanime-bridge .
+RUN CGO_ENABLED=0 go build -p 2 -trimpath -ldflags='-s -w' -o /out/goanime-bridge . \
+ && /out/goanime-bridge --version
 
 # 2) front + back (Node)
 FROM node:24-bookworm-slim AS app

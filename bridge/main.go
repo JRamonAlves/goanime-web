@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"syscall"
 
@@ -29,7 +30,7 @@ const (
 
 // out is the real stdout. os.Stdout (and fd 1) are pointed at stderr so the
 // library can never corrupt the JSON stream.
-var out *os.File
+var out io.Writer = os.Stdout
 
 type exitError struct {
 	code int
@@ -45,7 +46,6 @@ func fail(code int, format string, a ...any) error {
 func redirectStdout() {
 	fd, err := syscall.Dup(1)
 	if err != nil {
-		out = os.Stdout
 		return
 	}
 	out = os.NewFile(uintptr(fd), "stdout")

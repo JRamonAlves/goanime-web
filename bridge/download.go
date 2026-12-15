@@ -41,12 +41,26 @@ type event struct {
 func emit(e event) { writeJSON(e) }
 
 // progressLimiter lets at most one progress event through per second.
-type progressLimiter struct{ last time.Time }
+type progressLimiter struct {
+	last     time.Time
+	interval time.Duration // 0 = one second
+}
 
 func (p *progressLimiter) emit(pct float64, bytes, total int64) {
-	if time.Since(p.last) < time.Second {
+	iv := p.interval
+	if iv == 0 {
+		iv = time.Second
+	}
+	if time.Since(p.last) < iv {
 		return
 	}
+	p.send(pct, bytes, total)
+}
+
+// final always emits the 100 % event once the file is complete and valid.
+func (p *progressLimiter) final(bytes, total int64) { p.send(100, bytes, total) }
+
+func (p *progressLimiter) send(pct float64, bytes, total int64) {
 	p.last = time.Now()
 	if pct > 100 {
 		pct = 100
@@ -95,22 +109,29 @@ func cmdDownload(args []string) error {
 		return nil
 	}
 	_ = os.Remove(*outPath)
+	code, ev := reportDownloadError(ctx, derr)
+	emit(ev)
+	if code == exitCanceled {
+		return fail(exitCanceled, "canceled")
+	}
+	return fail(code, "%s", ev.Message)
+}
+
+// reportDownloadError maps a download failure to the exit code and the final
+// NDJSON error event of the contract (section 2.3).
+func reportDownloadError(ctx context.Context, derr error) (int, event) {
 	var de *dlError
 	if errors.As(derr, &de) {
 		if de.canceled || ctx.Err() != nil {
-			emit(event{Type: "error", Message: "canceled"})
-			return fail(exitCanceled, "canceled")
+			return exitCanceled, event{Type: "error", Message: "canceled"}
 		}
-		emit(event{Type: "error", Message: de.msg, Retryable: de.retryable})
-		return fail(exitSource, "%s", de.msg)
+		return exitSource, event{Type: "error", Message: de.msg, Retryable: de.retryable}
 	}
 	var ee *exitError
 	if errors.As(derr, &ee) {
-		emit(event{Type: "error", Message: ee.Error(), Retryable: ee.code == exitSource})
-		return derr
+		return ee.code, event{Type: "error", Message: ee.Error(), Retryable: ee.code == exitSource}
 	}
-	emit(event{Type: "error", Message: derr.Error(), Retryable: true})
-	return fail(exitSource, "%v", derr)
+	return exitSource, event{Type: "error", Message: derr.Error(), Retryable: true}
 }
 
 func download(ctx context.Context, a *types.Anime, epNum string, season int, audio, outPath string) error {
@@ -162,24 +183,39 @@ func download(ctx context.Context, a *types.Anime, epNum string, season int, aud
 		h.Set("Origin", o)
 	}
 
-	durHint := float64(ep.Duration)
+	return streamToFile(ctx, streamURL, h, outPath, float64(ep.Duration))
+}
+
+// streamToFile downloads streamURL (HLS via ffmpeg, otherwise plain HTTP) to
+// outPath, validates it with ffprobe and emits progress/done events. On any
+// failure or cancellation the partial file is removed.
+func streamToFile(ctx context.Context, streamURL string, h http.Header, outPath string, durHint float64) (err error) {
+	defer func() {
+		if err != nil {
+			_ = os.Remove(outPath)
+		}
+	}()
+	lim := &progressLimiter{}
 	if isHLSURL(streamURL) {
-		err = downloadHLS(ctx, streamURL, h, outPath, durHint)
+		err = downloadHLS(ctx, streamURL, h, outPath, durHint, lim)
 	} else {
-		err = downloadHTTP(ctx, streamURL, h, outPath, durHint)
+		err = downloadHTTP(ctx, streamURL, h, outPath, durHint, lim)
 	}
 	if err != nil {
 		return err
 	}
 	dur, err := validate(ctx, outPath)
 	if err != nil {
+		if ctx.Err() != nil {
+			return &dlError{canceled: true}
+		}
 		return err
 	}
-	st, _ := os.Stat(outPath)
 	var size int64
-	if st != nil {
+	if st, serr := os.Stat(outPath); serr == nil {
 		size = st.Size()
 	}
+	lim.final(size, size)
 	emit(event{Type: "done", DurationSec: dur, Bytes: size})
 	return nil
 }
@@ -206,7 +242,7 @@ func isHLSType(ct string) bool {
 	return mt == "application/vnd.apple.mpegurl" || mt == "application/x-mpegurl" || mt == "audio/mpegurl"
 }
 
-func downloadHTTP(ctx context.Context, u string, h http.Header, outPath string, durHint float64) error {
+func downloadHTTP(ctx context.Context, u string, h http.Header, outPath string, durHint float64, lim *progressLimiter) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return &dlError{msg: "bad stream URL: " + err.Error()}
@@ -226,7 +262,7 @@ func downloadHTTP(ctx context.Context, u string, h http.Header, outPath string, 
 	ct := resp.Header.Get("Content-Type")
 	if isHLSType(ct) {
 		resp.Body.Close()
-		return downloadHLS(ctx, u, h, outPath, durHint)
+		return downloadHLS(ctx, u, h, outPath, durHint, lim)
 	}
 	mt, _, _ := mime.ParseMediaType(ct)
 	if mt == "text/html" || mt == "application/json" || strings.HasPrefix(mt, "text/") {
@@ -240,7 +276,6 @@ func downloadHTTP(ctx context.Context, u string, h http.Header, outPath string, 
 	defer f.Close()
 	total := resp.ContentLength
 	var done int64
-	lim := &progressLimiter{}
 	buf := make([]byte, 256*1024)
 	for {
 		n, rerr := resp.Body.Read(buf)
@@ -271,7 +306,7 @@ func downloadHTTP(ctx context.Context, u string, h http.Header, outPath string, 
 	return f.Close()
 }
 
-func downloadHLS(ctx context.Context, u string, h http.Header, outPath string, durHint float64) error {
+func downloadHLS(ctx context.Context, u string, h http.Header, outPath string, durHint float64, lim *progressLimiter) error {
 	if durHint <= 0 {
 		durHint = probeDuration(ctx, u, h)
 	}
@@ -303,7 +338,6 @@ func downloadHLS(ctx context.Context, u string, h http.Header, outPath string, d
 	stopKill := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
 	defer stopKill()
 
-	lim := &progressLimiter{}
 	var outUs, size int64
 	sc := bufio.NewScanner(stdout)
 	for sc.Scan() {
