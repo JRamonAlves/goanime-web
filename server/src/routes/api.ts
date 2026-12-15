@@ -1,0 +1,215 @@
+// Rotas da API (plano MIN-2, seção 3.4).
+import { createHash } from "node:crypto";
+import { Hono, type Context } from "hono";
+import { z } from "zod";
+import type { CreateJobResponse, Disk, Episode, MediaType, Season, Title } from "@goanime-web/shared";
+import { BridgeError, type BridgeTitle, type GoAnime } from "../goanime/index.ts";
+import type { JobManager } from "../jobs/index.ts";
+import { listLibrary, NameError, rootFor, type LibraryRoots } from "../library/index.ts";
+
+export interface ApiDeps {
+  goanime: GoAnime;
+  jobs: JobManager;
+  roots: LibraryRoots;
+  minFreeBytes: number;
+  disk: () => Promise<{ freeBytes: number; totalBytes: number }>;
+  /** Validade do cache `id → ref` (padrão 1 h). */
+  titleTtlMs?: number;
+  now?: () => number;
+}
+
+const MEDIA_TYPES = ["anime", "series", "movie"] as const;
+
+const searchQuery = z.object({
+  q: z.string().trim().min(1, "Digite o que buscar").max(200),
+  scope: z.enum(["all", "ptbr", "movietv"]).default("all"),
+});
+const episodesQuery = z.object({
+  season: z.coerce.number().int().min(0).max(999).optional(),
+  audio: z.string().max(40).optional(),
+});
+const episodeNumber = z.string().trim().regex(/^\d+(?:[.,]\d+)?$/, "Número de episódio inválido");
+const createJobBody = z.object({
+  titleId: z.string().min(1),
+  mediaType: z.enum(MEDIA_TYPES),
+  showName: z.string().trim().min(1, "Informe o nome no Jellyfin").max(200),
+  season: z.number().int().min(0).max(999).default(1),
+  sourceSeason: z.number().int().min(1).max(999).optional(),
+  audio: z.string().max(40).optional(),
+  year: z.number().int().min(1900).max(2100).optional(),
+  episodes: z.union([z.literal("all"), z.array(episodeNumber).min(1).max(2000)]),
+});
+const libraryQuery = z.object({ type: z.enum(MEDIA_TYPES).optional() });
+
+type CachedTitle = BridgeTitle & { expires: number };
+
+function titleId(ref: string): string {
+  return createHash("sha256").update(ref).digest("base64url").slice(0, 12);
+}
+
+function zodMessage(err: z.ZodError): string {
+  return err.issues.map((i) => i.message).join("; ");
+}
+
+/** Converte erro do bridge em resposta HTTP com mensagem em PT-BR. */
+function bridgeFailure(c: Context, err: unknown) {
+  if (!(err instanceof BridgeError)) throw err;
+  switch (err.kind) {
+    case "timeout":
+      return c.json({ error: `A fonte demorou demais para responder` }, 504);
+    case "invalid-output":
+      return c.json({ error: `Resposta inesperada da fonte: ${err.message}` }, 502);
+    case "spawn":
+      return c.json({ error: "O goanime-bridge não está disponível" }, 502);
+    default:
+      if (err.exitCode === 3) return c.json({ error: `Não encontrado: ${err.message}` }, 404);
+      if (err.exitCode === 2) return c.json({ error: `Pedido inválido: ${err.message}` }, 400);
+      return c.json({ error: `A fonte falhou: ${err.message}` }, 502);
+  }
+}
+
+export function apiRoutes(deps: ApiDeps) {
+  const ttl = deps.titleTtlMs ?? 60 * 60 * 1000;
+  const now = deps.now ?? Date.now;
+  const cache = new Map<string, CachedTitle>();
+  const remember = (t: BridgeTitle) => {
+    const id = titleId(t.ref);
+    cache.set(id, { ...t, expires: now() + ttl });
+    return id;
+  };
+  const lookup = (id: string) => {
+    const t = cache.get(id);
+    if (!t) return undefined;
+    if (t.expires < now()) {
+      cache.delete(id);
+      return undefined;
+    }
+    return t;
+  };
+  const prune = () => {
+    for (const [id, t] of cache) if (t.expires < now()) cache.delete(id);
+  };
+  const expired = (c: Context) => c.json({ error: "Título expirado ou desconhecido. Faça a busca de novo." }, 404);
+
+  const api = new Hono();
+
+  api.get("/search", async (c) => {
+    const q = searchQuery.safeParse(c.req.query());
+    if (!q.success) return c.json({ error: zodMessage(q.error) }, 400);
+    try {
+      const results = await deps.goanime.search(q.data.q, q.data.scope);
+      prune();
+      const titles: Title[] = results.map((t) => ({
+        id: remember(t),
+        name: t.name,
+        source: t.source,
+        imageUrl: t.imageUrl,
+        kind: t.kind,
+        language: t.language,
+      }));
+      return c.json(titles);
+    } catch (err) {
+      return bridgeFailure(c, err);
+    }
+  });
+
+  api.get("/titles/:id/seasons", async (c) => {
+    const t = lookup(c.req.param("id"));
+    if (!t) return expired(c);
+    try {
+      const seasons: Season[] = await deps.goanime.seasons(t.ref);
+      return c.json(seasons);
+    } catch (err) {
+      return bridgeFailure(c, err);
+    }
+  });
+
+  api.get("/titles/:id/episodes", async (c) => {
+    const t = lookup(c.req.param("id"));
+    if (!t) return expired(c);
+    const q = episodesQuery.safeParse(c.req.query());
+    if (!q.success) return c.json({ error: zodMessage(q.error) }, 400);
+    try {
+      const eps = await deps.goanime.episodes(t.ref, q.data.season || undefined, q.data.audio || undefined);
+      const out: Episode[] = eps.map((e) => ({ number: e.number, title: e.title, durationSec: e.durationSec }));
+      return c.json(out);
+    } catch (err) {
+      return bridgeFailure(c, err);
+    }
+  });
+
+  api.post("/jobs", async (c) => {
+    const body = createJobBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return c.json({ error: zodMessage(body.error) }, 400);
+    const b = body.data;
+    const t = lookup(b.titleId);
+    if (!t) return expired(c);
+    // Temporada na fonte: explícita, ou a mesma do Jellyfin em séries de catálogo.
+    const sourceSeason = b.sourceSeason ?? (b.mediaType === "series" && b.season > 0 ? b.season : undefined);
+    let episodes: string[];
+    if (b.episodes === "all") {
+      try {
+        episodes = (await deps.goanime.episodes(t.ref, sourceSeason, b.audio)).map((e) => e.number);
+      } catch (err) {
+        return bridgeFailure(c, err);
+      }
+      if (episodes.length === 0) return c.json({ error: "A fonte não listou episódios" }, 404);
+    } else {
+      episodes = b.episodes.map((e) => e.replace(",", "."));
+    }
+    if (b.mediaType === "movie") episodes = episodes.slice(0, 1);
+    try {
+      const job = await deps.jobs.create({
+        title: { name: t.name, source: t.source, imageUrl: t.imageUrl, ref: t.ref },
+        mediaType: b.mediaType,
+        showName: b.showName,
+        season: b.mediaType === "movie" ? 0 : b.season,
+        sourceSeason,
+        audio: b.audio,
+        year: b.year,
+        episodes,
+      });
+      return c.json({ jobId: job.id } satisfies CreateJobResponse, 201);
+    } catch (err) {
+      if (err instanceof NameError || err instanceof RangeError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  });
+
+  api.get("/jobs", (c) => c.json(deps.jobs.list()));
+
+  api.post("/jobs/:id/cancel", async (c) => {
+    const job = await deps.jobs.cancel(c.req.param("id"));
+    return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
+  });
+
+  api.post("/jobs/:id/retry", async (c) => {
+    const job = await deps.jobs.retry(c.req.param("id"));
+    return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
+  });
+
+  api.delete("/jobs/:id", async (c) => {
+    const ok = await deps.jobs.remove(c.req.param("id"));
+    return ok ? c.body(null, 204) : c.json({ error: "Job não encontrado" }, 404);
+  });
+
+  api.get("/library", async (c) => {
+    const q = libraryQuery.safeParse(c.req.query());
+    if (!q.success) return c.json({ error: "Tipo inválido (anime, series ou movie)" }, 400);
+    const types: MediaType[] = q.data.type ? [q.data.type] : [...MEDIA_TYPES];
+    const lists = await Promise.all(types.map((t) => listLibrary(rootFor(deps.roots, t), t)));
+    return c.json(lists.flat());
+  });
+
+  api.get("/disk", async (c) => {
+    try {
+      const d = await deps.disk();
+      return c.json({ ...d, minFreeBytes: deps.minFreeBytes } satisfies Disk);
+    } catch (err) {
+      return c.json({ error: `Não foi possível ler o espaço em disco: ${(err as Error).message}` }, 500);
+    }
+  });
+
+  api.all("*", (c) => c.json({ error: "rota não encontrada" }, 404));
+  return api;
+}

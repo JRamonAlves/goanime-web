@@ -1,7 +1,37 @@
+import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { config } from "./config.ts";
 import { createApp } from "./app.ts";
+import { loadConfig } from "./config.ts";
+import { BridgeGoAnime } from "./goanime/index.ts";
+import { refreshLibrary } from "./jellyfin/index.ts";
+import { JobManager, JobStore } from "./jobs/index.ts";
+import { diskSpace } from "./library/index.ts";
 
-serve({ fetch: createApp(config).fetch, port: config.port }, (info) => {
+const cfg = loadConfig();
+const goanime = new BridgeGoAnime({ bridge: cfg.bridge, timeoutMs: cfg.bridgeTimeoutMs, idleMs: cfg.downloadIdleMs });
+const roots = { libAnime: cfg.libAnime, libSeries: cfg.libSeries, libMovie: cfg.libMovie };
+const jobs = new JobManager({
+  goanime,
+  store: new JobStore(join(cfg.dataDir, "jobs.json")),
+  roots,
+  tmpDir: cfg.tmpDir,
+  minFreeBytes: cfg.minFreeBytes,
+  freeBytes: async (p) => (await diskSpace(p)).freeBytes,
+  refresh: () => refreshLibrary({ url: cfg.jellyfinUrl, apiKey: cfg.jellyfinApiKey }),
+});
+await jobs.init();
+
+const app = createApp({
+  bridge: cfg.bridge,
+  publicDir: cfg.publicDir,
+  goanime,
+  jobs,
+  roots,
+  minFreeBytes: cfg.minFreeBytes,
+  // O disco que importa é o das bibliotecas (/media); TMP_DIR fica nele.
+  disk: () => diskSpace(cfg.tmpDir),
+});
+
+serve({ fetch: app.fetch, port: cfg.port }, (info) => {
   console.log(`goanime-web ouvindo na porta ${info.port}`);
 });
