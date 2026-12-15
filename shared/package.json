@@ -2,6 +2,11 @@
   "name": "@goanime-web/shared",
   "private": true,
   "type": "module",
-  "exports": { ".": "./api.ts" },
-  "scripts": { "typecheck": "tsc --noEmit" }
+  "exports": {
+    ".": "./api.ts",
+    "./names": "./names.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
 }
