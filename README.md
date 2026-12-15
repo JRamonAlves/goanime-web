@@ -145,6 +145,23 @@ docker save goanime-web:local | ssh ramon@192.168.0.5 docker load
 # no servidor: docker compose -f goanime-web/docker-compose.yml up -d --no-build
 ```
 
+### Imagem no Docker Hub (CI)
+
+O workflow `.github/workflows/docker.yml` roda no GitHub Actions:
+
+- **Pull request para a `main`:** lint, testes (Node e Go), build do app e build da imagem, **sem publicar**.
+- **Push na `main` (merge):** os mesmos testes, depois build e publicação no Docker Hub com as tags `latest` e `sha-<commit>` (só `linux/amd64`).
+
+Configuração única no GitHub (*Settings → Secrets and variables → Actions*):
+
+| Nome | Tipo | Valor |
+|---|---|---|
+| `DOCKERHUB_USERNAME` | secret | usuário do Docker Hub |
+| `DOCKERHUB_TOKEN` | secret | access token do Docker Hub com permissão *Read & Write* |
+| `DOCKERHUB_IMAGE` | variable (opcional) | nome completo da imagem; padrão `<usuário>/goanime-web` |
+
+Crie o repositório `goanime-web` no Docker Hub como **privado** antes do primeiro push, porque o código deste repo é privado. Para usar a imagem publicada no servidor, troque `build:`/`pull_policy: build` da compose por `image: <usuário>/goanime-web:latest`, faça `docker login` no servidor e atualize com `docker compose pull && docker compose up -d`.
+
 ## Atualizar o GoAnime
 
 1. Em `bridge/go.mod`, troque a versão de `github.com/alvarorichard/Goanime/v2` e rode `cd bridge && go mod tidy`.
