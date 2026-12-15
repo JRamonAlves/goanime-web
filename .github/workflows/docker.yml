@@ -4,7 +4,7 @@
 #   como <usuário>/goanime-web:latest e :sha-<commit>.
 #
 # Configuração no GitHub (Settings → Secrets and variables → Actions):
-#   secrets.DOCKERHUB_USERNAME  usuário do Docker Hub
+#   DOCKERHUB_USERNAME          usuário do Docker Hub (variável ou secret)
 #   secrets.DOCKERHUB_TOKEN     access token do Docker Hub (Read & Write)
 #   vars.DOCKERHUB_IMAGE        (opcional) nome completo da imagem; padrão <usuário>/goanime-web
 name: docker
@@ -60,7 +60,7 @@ jobs:
         id: name
         env:
           IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
-          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
         run: |
           if [ -z "$IMAGE" ]; then IMAGE="${USERNAME:-local}/goanime-web"; fi
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
@@ -80,7 +80,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - uses: docker/build-push-action@v6
