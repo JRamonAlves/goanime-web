@@ -76,6 +76,8 @@ export class JobManager {
   private activeJob?: StoredJob;
   private loop?: Promise<void>;
   private lastProgressSave = 0;
+  /** Desligando: não começa itens novos e devolve o atual para a fila. */
+  private stopping = false;
   private readonly retryDelays: number[];
   private readonly pauseMs: number;
   private readonly progressSaveMs: number;
@@ -189,6 +191,18 @@ export class JobManager {
     return true;
   }
 
+  /**
+   * Desligamento (SIGTERM): interrompe o download atual (o bridge apaga o
+   * parcial), devolve o item para a fila e grava o store. No próximo boot o
+   * worker retoma de onde parou.
+   */
+  async shutdown(): Promise<void> {
+    this.stopping = true;
+    this.current?.abort.abort();
+    await this.whenIdle();
+    await this.save();
+  }
+
   /** Resolve quando a fila esvazia (usado nos testes e no desligamento). */
   async whenIdle(): Promise<void> {
     while (this.loop) await this.loop;
@@ -226,7 +240,7 @@ export class JobManager {
   }
 
   private kick() {
-    if (this.loop) return;
+    if (this.loop || this.stopping) return;
     this.loop = this.run()
       .catch((err: Error) => this.log(`jobs: worker parou: ${err.stack ?? err.message}`))
       .finally(() => {
@@ -237,7 +251,7 @@ export class JobManager {
   private async run() {
     let first = true;
     for (;;) {
-      const next = this.nextItem();
+      const next = this.stopping ? undefined : this.nextItem();
       if (!next) {
         const last = this.activeJob;
         this.activeJob = undefined;
@@ -249,7 +263,7 @@ export class JobManager {
       }
       if (!first) {
         await sleep(this.pauseMs);
-        if (next.item.status !== "queued" || !this.jobs.includes(next.job)) continue;
+        if (this.stopping || next.item.status !== "queued" || !this.jobs.includes(next.job)) continue;
       }
       first = false;
       this.activeJob = next.job;
@@ -303,6 +317,10 @@ export class JobManager {
           return;
         } catch (err) {
           await rm(part, { force: true });
+          if (this.stopping) {
+            Object.assign(item, { status: "queued", attempts: 0, pct: undefined, bytes: undefined, error: undefined });
+            return;
+          }
           if (abort.signal.aborted || (err instanceof BridgeError && err.kind === "canceled")) {
             Object.assign(item, { status: "canceled", error: undefined });
             return;
@@ -318,6 +336,10 @@ export class JobManager {
           item.pct = undefined;
           await this.save();
           await sleep(this.retryDelays[attempt - 1] ?? 30_000, abort.signal);
+          if (this.stopping) {
+            Object.assign(item, { status: "queued", attempts: 0, pct: undefined, error: undefined });
+            return;
+          }
           if (abort.signal.aborted) {
             Object.assign(item, { status: "canceled", error: undefined });
             return;

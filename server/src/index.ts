@@ -32,6 +32,24 @@ const app = createApp({
   disk: () => diskSpace(cfg.tmpDir),
 });
 
-serve({ fetch: app.fetch, port: cfg.port }, (info) => {
+const server = serve({ fetch: app.fetch, port: cfg.port }, (info) => {
   console.log(`goanime-web ouvindo na porta ${info.port}`);
 });
+
+// Desligamento limpo (docker stop manda SIGTERM e espera 10 s): cancela o
+// download atual, o item volta para a fila e o store é gravado.
+let stopping = false;
+const stop = (sig: string) => {
+  if (stopping) return;
+  stopping = true;
+  console.log(`goanime-web: ${sig} recebido, encerrando`);
+  const force = setTimeout(() => process.exit(1), 8000);
+  force.unref();
+  server.close();
+  jobs
+    .shutdown()
+    .catch((err: Error) => console.error(`goanime-web: erro ao encerrar: ${err.message}`))
+    .finally(() => process.exit(0));
+};
+process.on("SIGTERM", () => stop("SIGTERM"));
+process.on("SIGINT", () => stop("SIGINT"));

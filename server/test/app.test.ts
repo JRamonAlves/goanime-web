@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { CreateJobRequest, Disk, Episode, Job, LibraryItem, Season, Title } from "@goanime-web/shared";
+import type { CreateJobRequest, CreateJobResponse, Disk, Episode, Job, LibraryItem, Season, Title } from "@goanime-web/shared";
 import { createApp } from "../src/app.ts";
 import { BridgeGoAnime } from "../src/goanime/index.ts";
 import { JobManager, JobStore } from "../src/jobs/index.ts";
@@ -231,6 +231,34 @@ describe("jobs", () => {
     });
     const job = await waitJob(ctx, res.body.jobId, "done");
     expect(job.items[0]!.path).toBe(join(ctx.roots.libAnime, "Naruto", "Season 01", "Naruto S01E03.mp4"));
+  });
+
+  it("AnimesFHD como anime sem sourceSeason usa a temporada escolhida na fonte (--season 2)", async () => {
+    const t = byName(await ctx.search(), "Naruto");
+    const base = { titleId: t.id, mediaType: "anime", showName: "Naruto", season: 2, audio: "Dublado" };
+    // A T2 do bridge falso tem 15 episódios; a T1 (padrão sem --season) tem 12.
+    const all = await ctx.post<{ jobId: string }>("/api/jobs", { ...base, episodes: "all" });
+    expect(all.status).toBe(201);
+    const job = await waitJob(ctx, all.body.jobId, "done");
+    expect(job.sourceSeason).toBe(2);
+    expect(job.items).toHaveLength(15);
+    expect(job.items[14]!.path).toBe(join(ctx.roots.libAnime, "Naruto", "Season 02", "Naruto S02E15.mp4"));
+  });
+
+  it('episodes: "all" pula rótulos sem número e informa quantos', async () => {
+    const c = await setup({ env: { FAKE_BRIDGE_EXTRA_EPISODES: "Especial" } });
+    const t = byName(await c.search(), "Breaking Bad");
+    const res = await c.post<CreateJobResponse>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "series",
+      showName: "Breaking Bad",
+      season: 1,
+      episodes: "all",
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.skipped).toBe(1);
+    const job = await waitJob(c, res.body.jobId, "done");
+    expect(job.items.map((i) => i.episode)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
   });
 
   it("filme gera movie/<Nome>/<Nome>.mp4", async () => {

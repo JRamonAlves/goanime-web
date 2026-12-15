@@ -28,7 +28,8 @@ const episodesQuery = z.object({
   season: z.coerce.number().int().min(0).max(999).optional(),
   audio: z.string().max(40).optional(),
 });
-const episodeNumber = z.string().trim().regex(/^\d+(?:[.,]\d+)?$/, "Número de episódio inválido");
+const EPISODE_RE = /^\d+(?:[.,]\d+)?$/;
+const episodeNumber = z.string().trim().regex(EPISODE_RE, "Número de episódio inválido");
 const createJobBody = z.object({
   titleId: z.string().min(1),
   mediaType: z.enum(MEDIA_TYPES),
@@ -45,6 +46,11 @@ type CachedTitle = BridgeTitle & { expires: number };
 
 function titleId(ref: string): string {
   return createHash("sha256").update(ref).digest("base64url").slice(0, 12);
+}
+
+/** Fontes em que `--season` escolhe a temporada na própria fonte. */
+function hasSourceSeasons(t: BridgeTitle): boolean {
+  return t.kind === "catalog" || /animesfhd/i.test(t.source);
 }
 
 function zodMessage(err: z.ZodError): string {
@@ -144,16 +150,25 @@ export function apiRoutes(deps: ApiDeps) {
     const b = body.data;
     const t = lookup(b.titleId);
     if (!t) return expired(c);
-    // Temporada na fonte: explícita, ou a mesma do Jellyfin em séries de catálogo.
-    const sourceSeason = b.sourceSeason ?? (b.mediaType === "series" && b.season > 0 ? b.season : undefined);
+    // Temporada na fonte: explícita, ou a mesma do Jellyfin nas fontes que têm
+    // temporadas (catálogo e AnimesFHD). Sem isso o bridge cairia na T1.
+    const sourceSeason =
+      b.sourceSeason ??
+      (b.mediaType !== "movie" && b.season > 0 && hasSourceSeasons(t) ? b.season : undefined);
     let episodes: string[];
+    let skipped = 0;
     if (b.episodes === "all") {
+      let listed: string[];
       try {
-        episodes = (await deps.goanime.episodes(t.ref, sourceSeason, b.audio)).map((e) => e.number);
+        listed = (await deps.goanime.episodes(t.ref, sourceSeason, b.audio)).map((e) => e.number.trim());
       } catch (err) {
         return bridgeFailure(c, err);
       }
-      if (episodes.length === 0) return c.json({ error: "A fonte não listou episódios" }, 404);
+      if (listed.length === 0) return c.json({ error: "A fonte não listou episódios" }, 404);
+      // Rótulos sem número ("Especial", "OVA") não viram SxxEyy: pula e avisa.
+      episodes = listed.filter((e) => EPISODE_RE.test(e)).map((e) => e.replace(",", "."));
+      skipped = listed.length - episodes.length;
+      if (episodes.length === 0) return c.json({ error: "A fonte não listou episódios com número" }, 404);
     } else {
       episodes = b.episodes.map((e) => e.replace(",", "."));
     }
@@ -169,7 +184,9 @@ export function apiRoutes(deps: ApiDeps) {
         year: b.year,
         episodes,
       });
-      return c.json({ jobId: job.id } satisfies CreateJobResponse, 201);
+      const res: CreateJobResponse = { jobId: job.id };
+      if (skipped > 0) res.skipped = skipped;
+      return c.json(res, 201);
     } catch (err) {
       if (err instanceof NameError || err instanceof RangeError) return c.json({ error: err.message }, 400);
       throw err;

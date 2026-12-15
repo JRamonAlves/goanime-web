@@ -243,6 +243,35 @@ describe("JobManager", () => {
     expect(existsSync(join(tmpDir, `${job.id}-1.mp4.part`))).toBe(false);
   });
 
+  it("shutdown interrompe o download, devolve o item à fila e o próximo boot retoma", async () => {
+    const { manager, goanime, tmpDir, storeFile, roots } = setup();
+    goanime.hang.add("1");
+    await manager.init();
+    const job = await manager.create(anime(["1", "2"]));
+    await waitFor(() => goanime.count("1") === 1);
+    await manager.shutdown();
+    expect(goanime.count("2")).toBe(0);
+    expect(existsSync(join(tmpDir, `${job.id}-1.mp4.part`))).toBe(false);
+    const stored = JSON.parse(readFileSync(storeFile, "utf8")) as StoredJob[];
+    expect(stored[0]!.items.map((i) => i.status)).toEqual(["queued", "queued"]);
+
+    goanime.hang.clear();
+    const again = new JobManager({
+      goanime,
+      store: new JobStore(storeFile),
+      roots,
+      tmpDir,
+      minFreeBytes: 0,
+      freeBytes: async () => 100 * GB,
+      refresh: async () => ({ ok: true }),
+      pauseMs: 1,
+      log: () => undefined,
+    });
+    await again.init();
+    await again.whenIdle();
+    expect(again.get(job.id)!.status).toBe("done");
+  });
+
   it("remover tira do histórico sem apagar arquivos", async () => {
     const { manager, roots } = setup();
     await manager.init();

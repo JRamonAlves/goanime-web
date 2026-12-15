@@ -44,6 +44,8 @@ export interface CreateJobRequest {
 
 export interface CreateJobResponse {
   jobId: string;
+  /** Com `episodes: "all"`: episódios da fonte sem número (ex.: "Especial") que foram pulados. */
+  skipped?: number;
 }
 
 export type JobStatus = "queued" | "running" | "done" | "partial" | "failed" | "canceled";

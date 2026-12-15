@@ -7,6 +7,7 @@
 //   download --episode falha | trava | lixo
 //   FAKE_BRIDGE_FAIL_EPISODES="2,3"  → esses episódios falham (retryable)
 //   FAKE_BRIDGE_DELAY_MS=200         → intervalo entre eventos de progresso
+//   FAKE_BRIDGE_EXTRA_EPISODES="Especial" → rótulos extras no fim de `episodes`
 import { copyFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -32,7 +33,7 @@ const dec = (ref) => {
 
 const TITLES = [
   { id: "frieren", name: "[PT-BR] Frieren e a Jornada para o Além", source: "Animefire.io", kind: "anime", language: "ptbr", episodes: 28 },
-  { id: "naruto", name: "Naruto", source: "AnimesFHD", kind: "anime", language: "ptbr", seasons: 2, audios: ["Dublado", "Legendado"], episodes: 12 },
+  { id: "naruto", name: "Naruto", source: "AnimesFHD", kind: "anime", language: "ptbr", seasons: 2, audios: ["Dublado", "Legendado"], episodes: 12, seasonEpisodes: { 2: 15 } },
   { id: "frieren-en", name: "Frieren: Beyond Journey's End", source: "AllAnime", kind: "anime", language: "en", episodes: 28 },
   { id: "breaking", name: "Breaking Bad", source: "StartFlix", kind: "catalog", language: "ptbr", seasons: 2, audios: ["Dublado", "Legendado"], episodes: 7 },
   { id: "divertida", name: "Divertida Mente", source: "StartFlix", kind: "catalog", language: "ptbr", seasons: 0 },
@@ -75,13 +76,17 @@ async function main() {
       }
       const season = Number(args.season ?? 0);
       if (t.seasons && season > t.seasons) return exit(3, `season ${season} not found`);
-      const count = t.seasons === 0 ? 1 : t.episodes;
+      // Sem --season a fonte usa a T1 (como o fhdPick do bridge real).
+      const count = t.seasons === 0 ? 1 : (t.seasonEpisodes?.[season || 1] ?? t.episodes);
       const eps = Array.from({ length: count }, (_, i) => ({
         number: String(i + 1),
         num: i + 1,
         title: t.seasons === 0 ? t.name : `Episódio ${i + 1}`,
         durationSec: t.seasons === 0 ? 5700 : 1420,
       }));
+      for (const label of (process.env.FAKE_BRIDGE_EXTRA_EPISODES ?? "").split(",").filter(Boolean)) {
+        eps.push({ number: label, num: 0, title: label, durationSec: 1420 });
+      }
       if (cmd === "episodes") return out(eps);
       return download(eps);
     }
