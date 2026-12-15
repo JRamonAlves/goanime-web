@@ -110,7 +110,9 @@ func cmdSearch(args []string) error {
 			continue
 		}
 		s, perr := types.ParseSource(a.Source)
-		if perr != nil || !s.SupportsEpisodes() || !inScope(s, *scope) {
+		// AnimesDigital only yields Blogger player pages, which the public
+		// library cannot resolve to a video (V1, MIN-3): no download in v1.
+		if perr != nil || !s.SupportsEpisodes() || !inScope(s, *scope) || s == types.SourceAnimesDigital {
 			continue
 		}
 		kind := "anime"
@@ -162,6 +164,16 @@ func cmdSeasons(args []string) error {
 	if err != nil {
 		return fail(exitUsage, "%v", err)
 	}
+	if src == types.SourceAnimesFHD {
+		vs, err := fhdVersions(a)
+		if err != nil {
+			return err
+		}
+		if len(vs) > 0 {
+			writeJSON(fhdSeasons(vs))
+			return nil
+		}
+	}
 	if !src.IsCatalog() {
 		writeJSON([]seasonOut{{Number: 1, Audios: animeAudios(a)}})
 		return nil
@@ -188,10 +200,25 @@ func listEpisodes(a *types.Anime, season int, audio string) ([]*types.Episode, e
 	if err != nil {
 		return nil, fail(exitUsage, "%v", err)
 	}
+	c := goanime.NewClient()
+	if src == types.SourceAnimesFHD {
+		parts, err := fhdPick(a, season, audio)
+		if err != nil {
+			return nil, err
+		}
+		var eps []*types.Episode
+		for _, p := range parts {
+			pe, err := c.GetAnimeEpisodes(p.URL, src)
+			if err != nil {
+				return nil, classify(err, "episodes")
+			}
+			eps = append(eps, pe...)
+		}
+		return eps, nil
+	}
 	if !src.IsCatalog() {
 		a = withAnimeAudio(a, audio)
 	}
-	c := goanime.NewClient()
 	var eps []*types.Episode
 	if src.IsCatalog() && season > 0 {
 		eps, err = c.GetSeasonEpisodes(a, season, audio)
