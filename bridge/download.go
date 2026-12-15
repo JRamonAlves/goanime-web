@@ -307,6 +307,15 @@ func downloadHTTP(ctx context.Context, u string, h http.Header, outPath string, 
 }
 
 func downloadHLS(ctx context.Context, u string, h http.Header, outPath string, durHint float64, lim *progressLimiter) error {
+	if segmentsNeedStrip(ctx, u, h) {
+		relay, err := startStripRelay(h)
+		if err != nil {
+			return &dlError{msg: "strip relay: " + err.Error(), retryable: true}
+		}
+		defer relay.Close()
+		fmt.Fprintln(os.Stderr, "hls: segments carry an image prefix; reading through the strip relay")
+		u = relay.playlistURL(u)
+	}
 	if durHint <= 0 {
 		durHint = probeDuration(ctx, u, h)
 	}
