@@ -1,0 +1,114 @@
+// Cliente da API (seção 3.4) e hooks do TanStack Query.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  CreateJobRequest,
+  CreateJobResponse,
+  Disk,
+  Episode,
+  Job,
+  LibraryItem,
+  Scope,
+  Season,
+  Title,
+} from "@goanime-web/shared";
+import { isActive } from "./lib/logic.ts";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new Error("Sem conexão com o servidor");
+  }
+  const text = await res.text();
+  let body: unknown;
+  try {
+    body = text ? JSON.parse(text) : undefined;
+  } catch {
+    body = undefined;
+  }
+  if (!res.ok) {
+    const msg = (body as { error?: string } | undefined)?.error;
+    throw new Error(msg ?? `Erro ${res.status}`);
+  }
+  return body as T;
+}
+
+const post = <T,>(path: string, body?: unknown) =>
+  request<T>(path, {
+    method: "POST",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+// O servidor guarda id → ref por 1 h; refaça a busca antes disso.
+const TITLE_STALE = 30 * 60 * 1000;
+
+export function useSearch(q: string, scope: Scope) {
+  return useQuery({
+    queryKey: ["search", q, scope],
+    queryFn: () => request<Title[]>(`/api/search?q=${encodeURIComponent(q)}&scope=${scope}`),
+    enabled: q.length > 0,
+    staleTime: TITLE_STALE,
+    gcTime: TITLE_STALE,
+    retry: false,
+  });
+}
+
+export function useSeasons(id: string) {
+  return useQuery({
+    queryKey: ["seasons", id],
+    queryFn: () => request<Season[]>(`/api/titles/${id}/seasons`),
+    staleTime: TITLE_STALE,
+    retry: false,
+  });
+}
+
+export function useEpisodes(id: string, season: number | undefined, audio: string | undefined, enabled: boolean) {
+  const qs = new URLSearchParams();
+  if (season) qs.set("season", String(season));
+  if (audio) qs.set("audio", audio);
+  return useQuery({
+    queryKey: ["episodes", id, season, audio],
+    queryFn: () => request<Episode[]>(`/api/titles/${id}/episodes?${qs}`),
+    enabled,
+    staleTime: TITLE_STALE,
+    retry: false,
+  });
+}
+
+/** Jobs: atualiza a cada 2 s só enquanto houver job ativo. */
+export function useJobs() {
+  return useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => request<Job[]>("/api/jobs"),
+    refetchInterval: (q) => (q.state.data?.some(isActive) ? 2000 : false),
+  });
+}
+
+export function useLibrary() {
+  return useQuery({ queryKey: ["library"], queryFn: () => request<LibraryItem[]>("/api/library") });
+}
+
+export function useDisk() {
+  return useQuery({ queryKey: ["disk"], queryFn: () => request<Disk>("/api/disk"), refetchInterval: 60_000 });
+}
+
+export function useCreateJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: CreateJobRequest) => post<CreateJobResponse>("/api/jobs", req),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+}
+
+export function useJobAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: "cancel" | "retry" | "remove" }): Promise<void> => {
+      if (action === "remove") await request<void>(`/api/jobs/${id}`, { method: "DELETE" });
+      else await post<Job>(`/api/jobs/${id}/${action}`);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+}
