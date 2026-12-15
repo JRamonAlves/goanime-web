@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Job, LibraryItem, Title } from "@goanime-web/shared";
 import {
   defaultMediaType,
+  titleAudios,
   downloadedEpisodes,
   emptyFilters,
   episodeNum,
@@ -171,5 +172,19 @@ describe("jobs", () => {
     expect(formatBytes(102 * 1024 ** 2)).toBe("102 MB");
     expect(formatBytes(1.5 * 1024 ** 3)).toBe("1,5 GB");
     expect(formatBytes(undefined)).toBe("—");
+  });
+});
+
+describe("titleAudios", () => {
+  it("filme de catálogo oferece Dublado e Legendado", () => {
+    expect(titleAudios("catalog", [], undefined)).toEqual(["Dublado", "Legendado"]);
+  });
+  it("filme de anime não tem escolha de áudio", () => {
+    expect(titleAudios("anime", [], undefined)).toEqual([]);
+  });
+  it("série usa os áudios da temporada na fonte", () => {
+    const seasons = [{ number: 1, audios: ["Legendado"] }, { number: 2, audios: ["Dublado", "Legendado"] }];
+    expect(titleAudios("catalog", seasons, 2)).toEqual(["Dublado", "Legendado"]);
+    expect(titleAudios("catalog", seasons, 3)).toEqual([]);
   });
 });

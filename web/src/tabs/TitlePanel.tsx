@@ -3,6 +3,7 @@ import type { CreateJobRequest, MediaType, Title } from "@goanime-web/shared";
 import { cleanTitle, safeName } from "@goanime-web/shared/names";
 import { useCreateJob, useEpisodes, useLibrary, useSeasons } from "../api.ts";
 import {
+  titleAudios,
   defaultMediaType,
   downloadedEpisodes,
   episodeNum,
@@ -67,7 +68,7 @@ function PanelBody({ title, onGoDownloads }: { title: Title; onGoDownloads: () =
   const isMovie = mediaType === "movie";
   const sourceSeason = list.length > 0 ? (srcChoice ?? list[0]!.number) : undefined;
   const jfSeason = jfChoice ?? sourceSeason ?? 1;
-  const audios = list.find((s) => s.number === sourceSeason)?.audios ?? [];
+  const audios = titleAudios(title.kind, list, sourceSeason);
   const audio =
     audioChoice && audios.includes(audioChoice) ? audioChoice : audios.includes("Dublado") ? "Dublado" : audios[0];
   const yearNum = /^\d{4}$/.test(year) ? Number(year) : undefined;
@@ -152,7 +153,7 @@ function PanelBody({ title, onGoDownloads }: { title: Title; onGoDownloads: () =
         </div>
       </Field>
 
-      <Field label="Nome no Jellyfin" hint={nameOk ? `Pasta: ${safeName(showName)}` : "Nome inválido"}>
+      <Field label="Nome no Jellyfin" hint={nameOk ? `Pasta: ${safeName(showName)}${isMovie && yearNum ? ` (${yearNum})` : ""}` : "Nome inválido"}>
         <input className={`${inputClass} w-full`} value={showName} onChange={(e) => setShowName(e.target.value)} />
       </Field>
 

@@ -62,6 +62,16 @@ export function defaultMediaType(kind: TitleKind, seasons: Season[]): MediaType 
 }
 
 /**
+ * Áudios oferecidos no painel. Filme de catálogo (StartFlix etc.) não tem temporadas, então
+ * `seasons` não traz áudios; a fonte aceita `--audio` mesmo assim e, sem ele, entrega o
+ * legendado. Por isso o filme de catálogo oferece os dois.
+ */
+export function titleAudios(kind: TitleKind, seasons: Season[], sourceSeason: number | undefined): string[] {
+  if (seasons.length === 0) return kind === "catalog" ? ["Dublado", "Legendado"] : [];
+  return seasons.find((s) => s.number === sourceSeason)?.audios ?? [];
+}
+
+/**
  * Lê um filtro de episódios como `1-12`, `3, 5, 7-9` ou `1.5` (vírgula separa). Devolve
  * `undefined` para texto vazio (sem filtro) e `null` se for inválido.
  */
