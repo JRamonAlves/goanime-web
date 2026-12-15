@@ -1,0 +1,94 @@
+# Testa o código e constrói a imagem Docker.
+# - Pull request para a main: roda os testes e constrói a imagem, sem publicar.
+# - Push na main (merge de PR): roda os testes, constrói e publica no Docker Hub
+#   como <usuário>/goanime-web:latest e :sha-<commit>.
+#
+# Configuração no GitHub (Settings → Secrets and variables → Actions):
+#   DOCKERHUB_USERNAME          usuário do Docker Hub (variável ou secret)
+#   secrets.DOCKERHUB_TOKEN     access token do Docker Hub (Read & Write)
+#   vars.DOCKERHUB_IMAGE        (opcional) nome completo da imagem; padrão <usuário>/goanime-web
+name: docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bridge/go.mod
+          cache-dependency-path: bridge/go.sum
+      - name: ffmpeg (testes do bridge)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: go vet + go test
+        working-directory: bridge
+        run: |
+          go vet ./...
+          go test ./...
+
+  image:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Nome da imagem
+        id: name
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+        run: |
+          if [ -z "$IMAGE" ]; then IMAGE="${USERNAME:-local}/goanime-web"; fi
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=ref,event=pr
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login no Docker Hub
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
