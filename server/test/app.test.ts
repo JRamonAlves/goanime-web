@@ -1,0 +1,367 @@
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { CreateJobRequest, CreateJobResponse, Disk, Episode, Job, LibraryItem, Season, Title } from "@goanime-web/shared";
+import { createApp } from "../src/app.ts";
+import { BridgeGoAnime } from "../src/goanime/index.ts";
+import { JobManager, JobStore } from "../src/jobs/index.ts";
+import { fakeBridge, waitFor } from "./helpers.ts";
+
+const GB = 1024 ** 3;
+const quiet = () => undefined;
+
+async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () => number } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "gaw-app-"));
+  const publicDir = join(root, "public");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(publicDir);
+  writeFileSync(join(publicDir, "index.html"), "<h1>olá</h1>");
+  const roots = { libAnime: join(root, "anime"), libSeries: join(root, "series"), libMovie: join(root, "movie") };
+  const bridge = opts.bridge ?? fakeBridge;
+  const goanime = new BridgeGoAnime({
+    bridge,
+    timeoutMs: 5000,
+    idleMs: 5000,
+    log: quiet,
+    env: { ...process.env, FAKE_BRIDGE_DELAY_MS: "5", ...opts.env },
+  });
+  const refreshes: string[] = [];
+  const jobs = new JobManager({
+    goanime,
+    store: new JobStore(join(root, "data", "jobs.json")),
+    roots,
+    tmpDir: join(root, ".goanime-tmp"),
+    minFreeBytes: 20 * GB,
+    freeBytes: async () => 100 * GB,
+    refresh: async () => {
+      refreshes.push("x");
+      return { ok: true };
+    },
+    retryDelaysMs: [1, 1],
+    pauseMs: 1,
+    log: quiet,
+  });
+  await jobs.init();
+  const app = createApp({
+    bridge,
+    publicDir,
+    goanime,
+    jobs,
+    roots,
+    minFreeBytes: 20 * GB,
+    disk: async () => ({ freeBytes: 100 * GB, totalBytes: 400 * GB }),
+    now: opts.now,
+  });
+  const json = async <T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> => {
+    const res = await app.request(path, init);
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : undefined) as T };
+  };
+  const post = <T>(path: string, body?: unknown) =>
+    json<T>(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const search = async (q = "frieren") => (await json<Title[]>(`/api/search?q=${q}`)).body;
+  return { root, roots, app, jobs, json, post, search, refreshes };
+}
+
+type Ctx = Awaited<ReturnType<typeof setup>>;
+let ctx: Ctx;
+beforeEach(async () => {
+  ctx = await setup();
+});
+
+const byName = (list: Title[], name: string) => list.find((t) => t.name === name)!;
+
+describe("básico", () => {
+  it("healthz = ok com o bridge respondendo", async () => {
+    const res = await ctx.app.request("/healthz");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("ok");
+  });
+
+  it("healthz = 503 sem bridge", async () => {
+    const c = await setup({ bridge: "/nao/existe" });
+    expect((await c.app.request("/healthz")).status).toBe(503);
+  });
+
+  it("serve o front em / e o fallback da SPA", async () => {
+    expect(await (await ctx.app.request("/")).text()).toContain("olá");
+    expect(await (await ctx.app.request("/qualquer/coisa")).text()).toContain("olá");
+  });
+
+  it("rota /api desconhecida devolve JSON 404", async () => {
+    expect(await ctx.json("/api/nada")).toEqual({ status: 404, body: { error: "rota não encontrada" } });
+  });
+});
+
+describe("GET /api/search", () => {
+  it("devolve títulos com id curto, sem o ref", async () => {
+    const { status, body } = await ctx.json<Title[]>("/api/search?q=frieren");
+    expect(status).toBe(200);
+    expect(body.length).toBe(5);
+    expect(body[0]).toEqual({
+      id: expect.stringMatching(/^[\w-]{12}$/),
+      name: "[PT-BR] Frieren e a Jornada para o Além",
+      source: "Animefire.io",
+      imageUrl: expect.any(String),
+      kind: "anime",
+      language: "ptbr",
+    });
+  });
+
+  it("repassa o escopo", async () => {
+    const { body } = await ctx.json<Title[]>("/api/search?q=x&scope=movietv");
+    expect(body.every((t) => t.kind === "catalog")).toBe(true);
+  });
+
+  it("valida a entrada", async () => {
+    expect((await ctx.json("/api/search?q=")).status).toBe(400);
+    expect((await ctx.json("/api/search?q=a&scope=xx")).status).toBe(400);
+  });
+
+  it("erro da fonte → 502, JSON inválido → 502, com mensagem PT-BR", async () => {
+    expect(await ctx.json("/api/search?q=falha")).toEqual({
+      status: 502,
+      body: { error: "A fonte falhou: search failed: fonte fora do ar" },
+    });
+    const bad = await ctx.json<{ error: string }>("/api/search?q=json-invalido");
+    expect(bad.status).toBe(502);
+    expect(bad.body.error).toMatch(/^Resposta inesperada da fonte/);
+  });
+});
+
+describe("títulos", () => {
+  it("seasons: série, filme (lista vazia) e anime", async () => {
+    const list = await ctx.search();
+    const s = await ctx.json<Season[]>(`/api/titles/${byName(list, "Breaking Bad").id}/seasons`);
+    expect(s.body).toEqual([
+      { number: 1, audios: ["Dublado", "Legendado"] },
+      { number: 2, audios: ["Dublado", "Legendado"] },
+    ]);
+    expect((await ctx.json(`/api/titles/${byName(list, "Divertida Mente").id}/seasons`)).body).toEqual([]);
+    expect((await ctx.json(`/api/titles/${list[0]!.id}/seasons`)).body).toEqual([{ number: 1, audios: [] }]);
+  });
+
+  it("episodes com temporada e áudio", async () => {
+    const id = byName(await ctx.search(), "Breaking Bad").id;
+    const { status, body } = await ctx.json<Episode[]>(`/api/titles/${id}/episodes?season=2&audio=Dublado`);
+    expect(status).toBe(200);
+    expect(body).toHaveLength(7);
+    expect(body[0]).toEqual({ number: "1", title: "Episódio 1", durationSec: 1420 });
+  });
+
+  it("temporada inexistente → 404 (código 3 do bridge)", async () => {
+    const id = byName(await ctx.search(), "Breaking Bad").id;
+    expect((await ctx.json(`/api/titles/${id}/episodes?season=9`)).status).toBe(404);
+  });
+
+  it("id desconhecido ou expirado → 404", async () => {
+    expect((await ctx.json("/api/titles/naoexiste/seasons")).status).toBe(404);
+    let t = 0;
+    const c = await setup({ now: () => t });
+    const id = (await c.search())[0]!.id;
+    expect((await c.json(`/api/titles/${id}/seasons`)).status).toBe(200);
+    t = 61 * 60 * 1000;
+    expect(await c.json(`/api/titles/${id}/seasons`)).toEqual({
+      status: 404,
+      body: { error: "Título expirado ou desconhecido. Faça a busca de novo." },
+    });
+  });
+});
+
+describe("jobs", () => {
+  const waitJob = async (c: Ctx, id: string, status: Job["status"]) => {
+    await waitFor(() => c.jobs.get(id)?.status === status);
+    return (await c.json<Job[]>("/api/jobs")).body.find((j) => j.id === id)!;
+  };
+
+  it("POST /api/jobs baixa episódios no caminho Jellyfin", async () => {
+    const t = (await ctx.search())[0]!;
+    const req: CreateJobRequest = {
+      titleId: t.id,
+      mediaType: "anime",
+      showName: "Frieren [PT-BR]",
+      season: 1,
+      episodes: ["1", "2"],
+    };
+    const res = await ctx.post<{ jobId: string }>("/api/jobs", req);
+    expect(res.status).toBe(201);
+    const job = await waitJob(ctx, res.body.jobId, "done");
+    expect(job.items.map((i) => i.path)).toEqual([
+      join(ctx.roots.libAnime, "Frieren", "Season 01", "Frieren S01E01.mp4"),
+      join(ctx.roots.libAnime, "Frieren", "Season 01", "Frieren S01E02.mp4"),
+    ]);
+    expect(existsSync(job.items[0]!.path!)).toBe(true);
+    expect(job).not.toHaveProperty("ref");
+    await ctx.jobs.whenIdle();
+    expect(ctx.refreshes).toHaveLength(1);
+  });
+
+  it('episodes: "all" é expandido pela lista da fonte (temporada da fonte = temporada da série)', async () => {
+    const t = byName(await ctx.search(), "Breaking Bad");
+    const res = await ctx.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "series",
+      showName: "Breaking Bad",
+      season: 2,
+      audio: "Dublado",
+      episodes: "all",
+    });
+    expect(res.status).toBe(201);
+    const job = await waitJob(ctx, res.body.jobId, "done");
+    expect(job.items.map((i) => i.episode)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    expect(job.sourceSeason).toBe(2);
+    expect(job.items[6]!.path).toBe(join(ctx.roots.libSeries, "Breaking Bad", "Season 02", "Breaking Bad S02E07.mp4"));
+  });
+
+  it("anime com temporada da fonte diferente da temporada no Jellyfin", async () => {
+    const t = byName(await ctx.search(), "Naruto");
+    const res = await ctx.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "anime",
+      showName: "Naruto",
+      season: 1,
+      sourceSeason: 2,
+      audio: "Dublado",
+      episodes: ["3"],
+    });
+    const job = await waitJob(ctx, res.body.jobId, "done");
+    expect(job.items[0]!.path).toBe(join(ctx.roots.libAnime, "Naruto", "Season 01", "Naruto S01E03.mp4"));
+  });
+
+  it("AnimesFHD como anime sem sourceSeason usa a temporada escolhida na fonte (--season 2)", async () => {
+    const t = byName(await ctx.search(), "Naruto");
+    const base = { titleId: t.id, mediaType: "anime", showName: "Naruto", season: 2, audio: "Dublado" };
+    // A T2 do bridge falso tem 15 episódios; a T1 (padrão sem --season) tem 12.
+    const all = await ctx.post<{ jobId: string }>("/api/jobs", { ...base, episodes: "all" });
+    expect(all.status).toBe(201);
+    const job = await waitJob(ctx, all.body.jobId, "done");
+    expect(job.sourceSeason).toBe(2);
+    expect(job.items).toHaveLength(15);
+    expect(job.items[14]!.path).toBe(join(ctx.roots.libAnime, "Naruto", "Season 02", "Naruto S02E15.mp4"));
+  });
+
+  it('episodes: "all" pula rótulos sem número e informa quantos', async () => {
+    const c = await setup({ env: { FAKE_BRIDGE_EXTRA_EPISODES: "Especial" } });
+    const t = byName(await c.search(), "Breaking Bad");
+    const res = await c.post<CreateJobResponse>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "series",
+      showName: "Breaking Bad",
+      season: 1,
+      episodes: "all",
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.skipped).toBe(1);
+    const job = await waitJob(c, res.body.jobId, "done");
+    expect(job.items.map((i) => i.episode)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+  });
+
+  it("filme gera movie/<Nome>/<Nome>.mp4", async () => {
+    const t = byName(await ctx.search(), "Divertida Mente");
+    const res = await ctx.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "movie",
+      showName: "Divertida Mente",
+      season: 0,
+      audio: "Dublado",
+      episodes: "all",
+    });
+    const job = await waitJob(ctx, res.body.jobId, "done");
+    expect(job.items).toHaveLength(1);
+    expect(job.items[0]!.path).toBe(join(ctx.roots.libMovie, "Divertida Mente", "Divertida Mente.mp4"));
+  });
+
+  it("valida o corpo", async () => {
+    const t = (await ctx.search())[0]!;
+    const base = { titleId: t.id, mediaType: "anime", showName: "X", season: 1, episodes: ["1"] };
+    expect((await ctx.post("/api/jobs", { ...base, episodes: [] })).status).toBe(400);
+    expect((await ctx.post("/api/jobs", { ...base, episodes: ["um"] })).status).toBe(400);
+    expect((await ctx.post("/api/jobs", { ...base, mediaType: "musica" })).status).toBe(400);
+    expect((await ctx.post("/api/jobs", { ...base, showName: "[PT-BR]" })).body).toEqual({
+      error: "Nome inválido para o Jellyfin",
+    });
+    expect((await ctx.post("/api/jobs", { ...base, titleId: "zzz" })).status).toBe(404);
+    expect((await ctx.app.request("/api/jobs", { method: "POST", body: "{" })).status).toBe(400);
+  });
+
+  it("falha → partial; retry refaz só o que falhou; DELETE remove", async () => {
+    const c = await setup({ env: { FAKE_BRIDGE_FAIL_EPISODES: "2" } });
+    const t = (await c.search())[0]!;
+    const { body } = await c.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "anime",
+      showName: "Frieren",
+      season: 1,
+      episodes: ["1", "2"],
+    });
+    const job = await waitJob(c, body.jobId, "partial");
+    expect(job.items[1]).toMatchObject({ status: "failed", attempts: 3, error: "GET: HTTP 502" });
+
+    const retried = await c.post<Job>(`/api/jobs/${body.jobId}/retry`);
+    expect(retried.status).toBe(200);
+    expect(retried.body.items.map((i) => i.status)).toEqual(["done", expect.stringMatching(/queued|running/)]);
+    await c.jobs.whenIdle();
+
+    const del = await c.app.request(`/api/jobs/${body.jobId}`, { method: "DELETE" });
+    expect(del.status).toBe(204);
+    expect((await c.json<Job[]>("/api/jobs")).body).toEqual([]);
+    expect((await c.app.request(`/api/jobs/${body.jobId}`, { method: "DELETE" })).status).toBe(404);
+  });
+
+  it("cancel interrompe o download em andamento", async () => {
+    const c = await setup({ env: { FAKE_BRIDGE_DELAY_MS: "2000" } });
+    const t = (await c.search())[0]!;
+    const { body } = await c.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "anime",
+      showName: "Frieren",
+      season: 1,
+      episodes: ["1", "2"],
+    });
+    await waitFor(() => c.jobs.get(body.jobId)?.status === "running");
+    const res = await c.post<Job>(`/api/jobs/${body.jobId}/cancel`);
+    expect(res.status).toBe(200);
+    const job = await waitJob(c, body.jobId, "canceled");
+    expect(job.items.map((i) => i.status)).toEqual(["canceled", "canceled"]);
+    expect((await c.post("/api/jobs/naoexiste/cancel")).status).toBe(404);
+    expect((await c.post("/api/jobs/naoexiste/retry")).status).toBe(404);
+  });
+});
+
+describe("biblioteca e disco", () => {
+  it("GET /api/library lista o que foi baixado, por tipo", async () => {
+    const t = (await ctx.search())[0]!;
+    const { body } = await ctx.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "anime",
+      showName: "Frieren",
+      season: 1,
+      episodes: ["1", "2"],
+    });
+    await waitFor(() => ctx.jobs.get(body.jobId)?.status === "done");
+    const all = await ctx.json<LibraryItem[]>("/api/library");
+    expect(all.body).toEqual([
+      expect.objectContaining({
+        type: "anime",
+        name: "Frieren",
+        seasons: [{ number: 1, episodes: ["1", "2"] }],
+        sizeBytes: 2 * 43834,
+      }),
+    ]);
+    expect((await ctx.json("/api/library?type=movie")).body).toEqual([]);
+    expect((await ctx.json("/api/library?type=x")).status).toBe(400);
+  });
+
+  it("GET /api/disk", async () => {
+    expect((await ctx.json<Disk>("/api/disk")).body).toEqual({
+      freeBytes: 100 * GB,
+      totalBytes: 400 * GB,
+      minFreeBytes: 20 * GB,
+    });
+  });
+});
