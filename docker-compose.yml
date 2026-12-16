@@ -1,0 +1,8 @@
+services:
+  goanime-web:
+    build: .
+    init: true
+    ports: ["8282:8282"]
+    volumes:
+      - ./data:/data
+      - ./media:/media

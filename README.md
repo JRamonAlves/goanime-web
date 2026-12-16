@@ -129,38 +129,20 @@ Teste de ponta a ponta: aba **Buscar** → `naruto` → abrir o título → marc
 
 ## Docker
 
-```bash
-docker build -t goanime-web:local .
-docker run --rm --init -p 8282:8282 -u 1000:1000 \
-  -v "$PWD/data:/data" -v /caminho/media:/media goanime-web:local
-```
-
-O `docker-compose.example.yml` é uma cópia de referência da compose usada no home server (`JRamonAlves/home-server-application`, diretório `goanime-web/`). Ele roda como `1000:1000`, monta `/home/ramon/media` em `/media`, liga a porta em `${WIRED_IP}:8282` e entra na rede `media-services` do Jellyfin. Use `init: true` (ou `--init`) para o `SIGTERM` chegar ao Node, que devolve o download em curso para a fila antes de sair.
-
-O servidor tem pouca RAM livre. Se o build for morto por falta de memória, construa em outra máquina e envie a imagem:
+Com compose (`docker-compose.yml`):
 
 ```bash
-docker build -t goanime-web:local .
-docker save goanime-web:local | ssh ramon@192.168.0.5 docker load
-# no servidor: docker compose -f goanime-web/docker-compose.yml up -d --no-build
+docker compose up -d --build   # http://localhost:8282
 ```
 
-### Imagem no Docker Hub (CI)
+Os downloads vão para `./media` (`anime/`, `series/`, `movie/`) e a fila para `./data`. Para usar a pasta do Jellyfin, troque `./media` no compose pelo caminho dela.
 
-O workflow `.github/workflows/docker.yml` roda no GitHub Actions:
+Sem compose:
 
-- **Pull request para a `main`:** lint, testes (Node e Go), build do app e build da imagem, **sem publicar**.
-- **Push na `main` (merge):** os mesmos testes, depois build e publicação no Docker Hub com as tags `latest` e `sha-<commit>` (só `linux/amd64`).
-
-Configuração única no GitHub (*Settings → Secrets and variables → Actions*):
-
-| Nome | Tipo | Valor |
-|---|---|---|
-| `DOCKERHUB_USERNAME` | secret | usuário do Docker Hub |
-| `DOCKERHUB_TOKEN` | secret | access token do Docker Hub com permissão *Read & Write* |
-| `DOCKERHUB_IMAGE` | variable (opcional) | nome completo da imagem; padrão `<usuário>/goanime-web` |
-
-Crie o repositório `goanime-web` no Docker Hub como **privado** antes do primeiro push, porque o código deste repo é privado. Para usar a imagem publicada no servidor, troque `build:`/`pull_policy: build` da compose por `image: <usuário>/goanime-web:latest`, faça `docker login` no servidor e atualize com `docker compose pull && docker compose up -d`.
+```bash
+docker build -t goanime-web .
+docker run -d --init -p 8282:8282 -v "$PWD/data:/data" -v "$PWD/media:/media" goanime-web
+```
 
 ## Atualizar o GoAnime
 

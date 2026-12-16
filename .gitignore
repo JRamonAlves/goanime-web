@@ -6,3 +6,4 @@ data/
 /.bin/
 /.dev/
 .env
+media
