@@ -16,6 +16,7 @@
   <a href="https://hub.docker.com/r/jramonalves/goanime-web"><img src="https://img.shields.io/docker/pulls/jramonalves/goanime-web?logo=docker&logoColor=white&label=pulls" alt="Docker pulls"></a>
   <a href="https://hub.docker.com/r/jramonalves/goanime-web/tags"><img src="https://img.shields.io/docker/image-size/jramonalves/goanime-web/latest?logo=docker&logoColor=white&label=imagem" alt="Tamanho da imagem"></a>
   <a href="https://github.com/alvarorichard/Goanime"><img src="https://img.shields.io/badge/GoAnime-v2.0.5-8b5cf6" alt="GoAnime v2.0.5"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licença-Apache%202.0-blue" alt="Licença Apache 2.0"></a>
 </p>
 
 <br/>
@@ -329,3 +330,7 @@ O workflow [`docker.yml`](.github/workflows/docker.yml) roda lint, testes (Node 
 ## ⚠️ Aviso
 
 O GoAnime Web não hospeda nem distribui nenhum conteúdo. Ele só automatiza o que o GoAnime já faz a partir de fontes de terceiros. Você é responsável por usá-lo de acordo com as leis do seu país.
+
+## 📄 Licença
+
+Distribuído sob a [Apache License 2.0](LICENSE). O [GoAnime](https://github.com/alvarorichard/Goanime), usado pelo bridge, é distribuído sob a licença MIT.
