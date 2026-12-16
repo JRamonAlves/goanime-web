@@ -129,28 +129,23 @@ Teste de ponta a ponta: aba **Buscar** → `naruto` → abrir o título → marc
 
 ## Docker
 
-Com compose (`docker-compose.yml`):
+Com compose (`docker-compose.yml`, imagem `jramonalves/goanime-web:latest` do Docker Hub):
 
 ```bash
-docker compose up -d --build   # http://localhost:8282
+docker compose up -d                              # http://localhost:8282
+docker compose pull && docker compose up -d       # atualizar
 ```
 
-Os downloads vão para `./media` (`anime/`, `series/`, `movie/`) e a fila para `./data`. Para usar a pasta do Jellyfin, troque `./media` no compose pelo caminho dela.
+Os downloads vão para `./media` (`anime/`, `series/`, `movie/`) e a fila para `./data`. Para usar a pasta do Jellyfin, troque `./media` no compose pelo caminho dela. A imagem é só `linux/amd64`; o `platform` do compose faz ela rodar emulada em Mac com Apple Silicon.
 
 Sem compose:
 
 ```bash
-docker build -t goanime-web .
-docker run -d --init -p 8282:8282 -v "$PWD/data:/data" -v "$PWD/media:/media" goanime-web
+docker run -d --init --platform linux/amd64 -p 8282:8282 \
+  -v "$PWD/data:/data" -v "$PWD/media:/media" jramonalves/goanime-web:latest
 ```
 
-Com a imagem pronta do Docker Hub, sem clonar o repo:
-
-```bash
-docker run -d --init -p 8282:8282 -v "$PWD/data:/data" -v "$PWD/media:/media" jramonalves/goanime-web
-```
-
-No compose, troque `build: .` por `image: jramonalves/goanime-web` e atualize com `docker compose pull && docker compose up -d`. A imagem é só `linux/amd64`: em Mac com Apple Silicon, acrescente `--platform linux/amd64` (ou `platform: linux/amd64` no compose).
+Para usar uma imagem compilada do código local, rode `docker build -t goanime-web .` e use `goanime-web` no lugar de `jramonalves/goanime-web:latest` (sem precisar do `--platform`).
 
 ## Atualizar o GoAnime
 

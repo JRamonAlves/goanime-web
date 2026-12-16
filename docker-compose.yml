@@ -1,6 +1,7 @@
 services:
   goanime-web:
-    build: .
+    image: jramonalves/goanime-web:latest
+    platform: linux/amd64
     init: true
     ports: ["8282:8282"]
     volumes:
