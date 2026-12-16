@@ -144,6 +144,14 @@ docker build -t goanime-web .
 docker run -d --init -p 8282:8282 -v "$PWD/data:/data" -v "$PWD/media:/media" goanime-web
 ```
 
+Com a imagem pronta do Docker Hub, sem clonar o repo:
+
+```bash
+docker run -d --init -p 8282:8282 -v "$PWD/data:/data" -v "$PWD/media:/media" jramonalves/goanime-web
+```
+
+No compose, troque `build: .` por `image: jramonalves/goanime-web` e atualize com `docker compose pull && docker compose up -d`. A imagem é só `linux/amd64`: em Mac com Apple Silicon, acrescente `--platform linux/amd64` (ou `platform: linux/amd64` no compose).
+
 ## Atualizar o GoAnime
 
 1. Em `bridge/go.mod`, troque a versão de `github.com/alvarorichard/Goanime/v2` e rode `cd bridge && go mod tidy`.
