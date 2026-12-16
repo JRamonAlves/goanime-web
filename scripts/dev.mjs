@@ -6,11 +6,13 @@
 //   npm run dev -- --real     compila bridge/ e usa o GoAnime de verdade
 //   npm run dev -- --reset    apaga .dev/ (fila e "biblioteca") antes de subir
 //
-// Qualquer variável do README já definida no ambiente tem prioridade.
+// Variáveis: as do shell vencem as do .env (veja .env.example), que vencem os
+// padrões de dev daqui. Caminhos relativos são relativos à raiz do repo.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const flags = new Set(process.argv.slice(2));
@@ -19,21 +21,34 @@ if (unknown.length) {
   console.error(`opção desconhecida: ${unknown.join(" ")} (use --real e/ou --reset)`);
   process.exit(2);
 }
-const real = flags.has("--real");
+const envFile = join(root, ".env");
+const dotenv = existsSync(envFile) ? parseEnv(readFileSync(envFile, "utf8")) : {};
+// `CHAVE=` vazia no .env vale como não definida.
+for (const k of Object.keys(dotenv)) if (dotenv[k] === "") delete dotenv[k];
+const env = { ...dotenv, ...process.env, FORCE_COLOR: process.env.FORCE_COLOR ?? "1" };
+for (const key of ["DATA_DIR", "LIB_ANIME", "LIB_SERIES", "LIB_MOVIE", "TMP_DIR", "PUBLIC_DIR", "GOANIME_BRIDGE"]) {
+  if (env[key]) env[key] = resolve(root, env[key]);
+}
+
+const bridgeMode = flags.has("--real") ? "real" : (env.DEV_BRIDGE || "fake");
+if (!["fake", "real"].includes(bridgeMode)) {
+  console.error(`DEV_BRIDGE inválido: ${bridgeMode} (use fake ou real)`);
+  process.exit(2);
+}
+const real = bridgeMode === "real";
 const devDir = join(root, ".dev");
 
 if (flags.has("--reset")) rmSync(devDir, { recursive: true, force: true });
 const dirs = { DATA_DIR: "data", LIB_ANIME: "anime", LIB_SERIES: "series", LIB_MOVIE: "movie", TMP_DIR: "tmp" };
-const env = { ...process.env, FORCE_COLOR: process.env.FORCE_COLOR ?? "1" };
 for (const [key, name] of Object.entries(dirs)) {
-  env[key] ??= join(devDir, name);
+  env[key] ||= join(devDir, name);
   mkdirSync(env[key], { recursive: true });
 }
-env.MIN_FREE_GB ??= "0";
+env.MIN_FREE_GB ||= "0";
 // O front de dev vem do Vite; :8282 serve o último `npm run build`, se houver.
-env.PUBLIC_DIR ??= join(root, "web", "dist");
+env.PUBLIC_DIR ||= join(root, "web", "dist");
 mkdirSync(env.PUBLIC_DIR, { recursive: true });
-env.PORT ??= "8282";
+env.PORT ||= "8282";
 
 if (real && !env.GOANIME_BRIDGE) {
   const bin = join(root, ".bin", "goanime-bridge");
@@ -45,7 +60,7 @@ if (real && !env.GOANIME_BRIDGE) {
   }
   env.GOANIME_BRIDGE = bin;
 }
-env.GOANIME_BRIDGE ??= join(root, "server", "test", "fake-bridge.mjs");
+env.GOANIME_BRIDGE ||= join(root, "server", "test", "fake-bridge.mjs");
 
 const bins = join(root, "node_modules", ".bin");
 const procs = [
@@ -56,9 +71,10 @@ const procs = [
 console.log(
   [
     "",
+    `  .env:    ${existsSync(envFile) ? envFile : "não encontrado (cp .env.example .env)"}`,
     `  bridge:  ${env.GOANIME_BRIDGE}${real ? "" : " (falso)"}`,
     `  dados:   ${env.DATA_DIR}`,
-    `  mídia:   ${devDir}/{anime,series,movie}`,
+    `  mídia:   ${env.LIB_ANIME}, ${env.LIB_SERIES}, ${env.LIB_MOVIE}`,
     `  front:   http://localhost:5173  (hot reload, /api → :${env.PORT})`,
     `  api:     http://localhost:${env.PORT}`,
     "",

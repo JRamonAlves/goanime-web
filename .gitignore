@@ -5,3 +5,4 @@ data/
 /bridge/goanime-bridge
 /.bin/
 /.dev/
+.env

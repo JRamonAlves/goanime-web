@@ -97,9 +97,17 @@ npm run dev -- --reset   # apaga .dev/ (fila e bibliotecas locais) antes de subi
 
 Abra http://localhost:5173 (front com hot reload, proxy de `/api` para o backend em `:8282`, que reinicia sozinho a cada mudança em `server/`). Ctrl+C encerra os dois.
 
-O script (`scripts/dev.mjs`) grava tudo em `.dev/` (`data/`, `anime/`, `series/`, `movie/`, `tmp/`) e usa `MIN_FREE_GB=0`. Qualquer variável da tabela acima já definida no ambiente tem prioridade, por exemplo `GOANIME_BRIDGE=/outro/bridge npm run dev` ou `LIB_ANIME=~/Videos/anime npm run dev:real`.
+O script (`scripts/dev.mjs`) grava tudo em `.dev/` (`data/`, `anime/`, `series/`, `movie/`, `tmp/`) e usa `MIN_FREE_GB=0`.
 
-Build de produção sem Docker: `npm run build` e depois `PUBLIC_DIR=web/dist node server/dist/index.js` (com as mesmas variáveis).
+Para mudar isso, copie o exemplo e descomente o que quiser:
+
+```bash
+cp .env.example .env
+```
+
+O `.env` fica fora do git e aceita as variáveis da tabela acima, mais `DEV_BRIDGE=fake|real` (padrão do `npm run dev`; `--real` força o real). Caminhos relativos são relativos à raiz do repo. A ordem de prioridade é shell > `.env` > padrões de dev, então dá para sobrescrever uma vez só: `LIB_ANIME=~/Videos/anime npm run dev:real`.
+
+Build de produção sem Docker: `npm run build` e depois `PUBLIC_DIR=web/dist node --env-file-if-exists=.env server/dist/index.js`, rodando da raiz do repo. Aqui não há padrões de dev: as pastas que não estiverem no `.env` caem nos padrões de container (`/data`, `/media/...`).
 
 ## Verificar
 

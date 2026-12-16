@@ -4,6 +4,7 @@ node_modules
 .git
 data
 .dev
+.env
 .bin
 .claude
 .paperclip-repositories
