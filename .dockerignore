@@ -10,3 +10,4 @@ data
 .paperclip-repositories
 *.part
 media
+docs

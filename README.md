@@ -1,58 +1,244 @@
-# goanime-web
+<p align="center">
+  <img src="docs/assets/banner.jpg" alt="GoAnime Web: busque e baixe animes, filmes e séries pelo navegador, direto na biblioteca do Jellyfin" width="100%">
+</p>
 
-Interface web do [GoAnime](https://github.com/alvarorichard/Goanime) para o home server. Serve para buscar e baixar filmes, episódios e temporadas inteiras direto nas bibliotecas do Jellyfin, com escolha de áudio (Dublado/Legendado). É de usuário único e não tem login: o acesso é pela LAN ou pelo Tailscale.
+<p align="center">
+  <a href="#-começo-rápido"><strong>Começo rápido</strong></a> &middot;
+  <a href="#-funcionalidades"><strong>Funcionalidades</strong></a> &middot;
+  <a href="#-configuração"><strong>Configuração</strong></a> &middot;
+  <a href="#-desenvolvimento"><strong>Desenvolvimento</strong></a> &middot;
+  <a href="https://hub.docker.com/r/jramonalves/goanime-web"><strong>Docker Hub</strong></a> &middot;
+  <a href="https://github.com/alvarorichard/Goanime"><strong>GoAnime</strong></a>
+</p>
 
-## O que faz
+<p align="center">
+  <a href="https://github.com/JRamonAlves/goanime-web/actions/workflows/docker.yml"><img src="https://github.com/JRamonAlves/goanime-web/actions/workflows/docker.yml/badge.svg" alt="CI"></a>
+  <a href="https://hub.docker.com/r/jramonalves/goanime-web"><img src="https://img.shields.io/docker/pulls/jramonalves/goanime-web?logo=docker&logoColor=white&label=pulls" alt="Docker pulls"></a>
+  <a href="https://hub.docker.com/r/jramonalves/goanime-web/tags"><img src="https://img.shields.io/docker/image-size/jramonalves/goanime-web/latest?logo=docker&logoColor=white&label=imagem" alt="Tamanho da imagem"></a>
+  <a href="https://github.com/alvarorichard/Goanime"><img src="https://img.shields.io/badge/GoAnime-v2.0.5-8b5cf6" alt="GoAnime v2.0.5"></a>
+  <a href="https://jellyfin.org"><img src="https://img.shields.io/badge/Jellyfin-pronto-00a4dc?logo=jellyfin&logoColor=white" alt="Jellyfin"></a>
+</p>
 
-- **Buscar:** procura em todas as fontes do GoAnime ou só nas PT-BR / filmes e séries. Os resultados podem ser filtrados por texto, fonte, idioma e tipo.
-- **Painel do título:** escolhe o tipo de destino (Anime, Série ou Filme), o nome no Jellyfin, a temporada na fonte e no Jellyfin e o áudio. Baixa episódios selecionados, um intervalo (`1-12, 15, 20-`), a temporada inteira ou o filme. Episódios já baixados aparecem marcados.
-- **Downloads:** fila com progresso, cancelar, tentar de novo e remover do histórico.
-- **Biblioteca:** o que já está nas pastas do Jellyfin (temporadas, episódios, tamanho, data).
-- Mostra o espaço livre em disco e recusa começar um episódio com menos de `MIN_FREE_GB` livres.
+<br/>
 
-Os arquivos são gravados assim (o Jellyfin reconhece sem configuração extra):
+**GoAnime Web** é a interface web do [GoAnime](https://github.com/alvarorichard/Goanime) para o seu home server. Você busca um título em todas as fontes do GoAnime, escolhe áudio e temporada e manda baixar. Os episódios chegam na biblioteca do [Jellyfin](https://jellyfin.org) já com o nome e a pasta que ele reconhece, sem renomear nada na mão.
 
-| Tipo | Caminho |
+<p align="center">
+  <img src="docs/demo.gif" alt="Buscando Frieren, abrindo o título, marcando episódios e acompanhando o download" width="860">
+</p>
+
+|        | Passo                | Como é                                                                                           |
+| ------ | -------------------- | ------------------------------------------------------------------------------------------------ |
+| **01** | **Busque**           | Um nome, todas as fontes de uma vez: anime em PT-BR e inglês, filmes e séries.                    |
+| **02** | **Escolha**          | Dublado ou Legendado, temporada, episódios avulsos, um intervalo (`1-12, 15, 20-`) ou tudo.       |
+| **03** | **Assista**          | O arquivo vai para `Anime/Série/Filme` no padrão do Jellyfin e aparece na biblioteca sozinho.     |
+
+<br/>
+
+## ✨ Funcionalidades
+
+<table>
+<tr>
+<td align="center" width="33%">
+<h3>🔎 Busca em todas as fontes</h3>
+Procura em todas as fontes do GoAnime de uma vez, ou só nas PT-BR, ou só em filmes e séries. Filtra por texto, fonte, idioma e tipo.
+</td>
+<td align="center" width="33%">
+<h3>🎙️ Dublado ou Legendado</h3>
+Escolha o áudio antes de baixar. Filmes do catálogo já vêm em Dublado por padrão.
+</td>
+<td align="center" width="33%">
+<h3>📦 Temporadas inteiras</h3>
+Baixe episódios marcados, um intervalo como <code>1-12, 15, 20-</code>, a temporada inteira ou o filme.
+</td>
+</tr>
+<tr>
+<td align="center">
+<h3>🗂️ Pronto para o Jellyfin</h3>
+Grava <code>Nome/Season 01/Nome S01E01.mp4</code> e <code>Filme (Ano)/Filme (Ano).mp4</code>. Com uma API key, pede o refresh da biblioteca.
+</td>
+<td align="center">
+<h3>⏯️ Fila que aguenta reinício</h3>
+Um download por vez, 3 tentativas por episódio, cancelar e tentar de novo. Se o container parar, o episódio em curso volta para a fila.
+</td>
+<td align="center">
+<h3>🛡️ Nada pela metade</h3>
+Baixa numa pasta temporária e só move para a biblioteca depois de passar no <code>ffprobe</code>. Recusa começar sem espaço livre.
+</td>
+</tr>
+<tr>
+<td align="center">
+<h3>✅ Sabe o que já tem</h3>
+Episódios que já estão no disco aparecem marcados como <em>já baixado</em>, e a aba Biblioteca mostra temporadas, episódios e tamanho.
+</td>
+<td align="center">
+<h3>📱 Funciona no celular</h3>
+Layout responsivo: dá para mandar baixar do sofá, pela LAN ou pelo Tailscale.
+</td>
+<td align="center">
+<h3>🐳 Uma imagem só</h3>
+Front, API, bridge do GoAnime e FFmpeg numa imagem Docker. Um <code>docker compose up</code> e pronto.
+</td>
+</tr>
+</table>
+
+<br/>
+
+## 📸 Telas
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/search.jpg" alt="Aba Buscar com resultados de várias fontes"><p align="center"><sub><b>Buscar</b>: resultados de todas as fontes, com filtros</sub></p></td>
+<td width="50%" valign="top"><img src="docs/screenshots/title.jpg" alt="Painel do título com destino, nome, temporada, áudio e episódios"><p align="center"><sub><b>Título</b>: destino, nome no Jellyfin, temporada, áudio e episódios</sub></p></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/downloads.png" alt="Aba Downloads com fila, progresso e episódios concluídos"><p align="center"><sub><b>Downloads</b>: fila com progresso por episódio</sub></p></td>
+<td width="50%" valign="top"><img src="docs/screenshots/library.png" alt="Aba Biblioteca com o que já está nas pastas do Jellyfin"><p align="center"><sub><b>Biblioteca</b>: o que já está nas pastas do Jellyfin</sub></p></td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/mobile-search.jpg" alt="Busca no celular" width="260">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-downloads.png" alt="Downloads no celular" width="260">
+</p>
+
+<br/>
+
+## 🚀 Começo rápido
+
+Precisa só de Docker. Crie uma pasta com este `docker-compose.yml` (é o mesmo do repo):
+
+```yaml
+services:
+  goanime-web:
+    image: jramonalves/goanime-web:latest
+    platform: linux/amd64
+    init: true
+    ports: ["8282:8282"]
+    volumes:
+      - ./data:/data
+      - ./media:/media
+```
+
+```bash
+docker compose up -d                          # abra http://localhost:8282
+docker compose pull && docker compose up -d   # atualizar
+```
+
+Os downloads vão para `./media` e a fila fica em `./data`. Para baixar direto na biblioteca do Jellyfin, troque `./media` pela pasta de mídia dele.
+
+<details>
+<summary><b>Sem compose</b> · <b>compilando a imagem</b> · <b>Mac com Apple Silicon</b></summary>
+
+<br/>
+
+```bash
+docker run -d --init --platform linux/amd64 -p 8282:8282 \
+  -v "$PWD/data:/data" -v "$PWD/media:/media" jramonalves/goanime-web:latest
+```
+
+Para usar uma imagem compilada do código local, rode `docker build -t goanime-web .` e use `goanime-web` no lugar de `jramonalves/goanime-web:latest`, sem o `--platform`.
+
+A imagem publicada é só `linux/amd64`. Em Mac com Apple Silicon ela roda emulada, por isso o `platform: linux/amd64`. Em servidor amd64 essa linha não muda nada.
+
+</details>
+
+> [!TIP]
+> O GoAnime Web é de usuário único e não tem login. Exponha a porta só na LAN ou numa VPN como o [Tailscale](https://tailscale.com), nunca direto na internet.
+
+<br/>
+
+## 🗂️ Onde os arquivos vão parar
+
+| Tipo  | Caminho                                                                                        |
+| ----- | ---------------------------------------------------------------------------------------------- |
+| Anime | `/media/anime/<Nome>/Season <NN>/<Nome> S<NN>E<EE>.mp4`                                         |
+| Série | `/media/series/<Nome>/Season <NN>/<Nome> S<NN>E<EE>.mp4`                                        |
+| Filme | `/media/movie/<Nome> (<Ano>)/<Nome> (<Ano>).mp4` (sem ano: `/media/movie/<Nome>/<Nome>.mp4`)    |
+
+O download vai primeiro para `/media/.goanime-tmp/` e só entra na biblioteca quando termina e passa no `ffprobe`, então o Jellyfin nunca vê arquivo pela metade. É um áudio por pasta: para ter Dublado e Legendado da mesma obra, use nomes diferentes (ex.: `Frieren` e `Frieren (Legendado)`).
+
+<br/>
+
+## 🔧 Configuração
+
+Tudo por variáveis de ambiente. No compose, adicione um bloco `environment:`; em dev, use o `.env` (veja [Desenvolvimento](#-desenvolvimento)).
+
+| Variável | Padrão | Para que serve |
+|---|---|---|
+| `PORT` | `8282` | porta HTTP |
+| `DATA_DIR` | `/data` | `jobs.json` (no container, `HOME=/data` guarda também o estado do GoAnime) |
+| `LIB_ANIME` · `LIB_SERIES` · `LIB_MOVIE` | `/media/anime` · `/media/series` · `/media/movie` | destinos e aba Biblioteca |
+| `TMP_DIR` | `/media/.goanime-tmp` | parciais; precisa estar no mesmo disco das bibliotecas |
+| `MIN_FREE_GB` | `20` | espaço livre mínimo para começar um episódio |
+| `JELLYFIN_URL` | `http://jellyfin:8096` | refresh da biblioteca |
+| `JELLYFIN_API_KEY` | vazio | sem ela o refresh é pulado (o Jellyfin acha os arquivos no scan dele) |
+| `BRIDGE_TIMEOUT_S` | `90` | limite de `search`/`seasons`/`episodes` |
+| `DOWNLOAD_IDLE_S` | `600` | download sem nenhum evento por esse tempo é morto e conta como falha |
+| `GOANIME_BRIDGE` | `/usr/local/bin/goanime-bridge` | caminho do bridge |
+| `PUBLIC_DIR` | `/app/public` | front compilado |
+
+<details>
+<summary><b>Exemplo: refresh automático no Jellyfin</b></summary>
+
+<br/>
+
+Gere uma API key no Jellyfin (*Painel → Chaves de API*) e aponte `JELLYFIN_URL` para ele:
+
+```yaml
+services:
+  goanime-web:
+    image: jramonalves/goanime-web:latest
+    init: true
+    restart: unless-stopped
+    ports: ["8282:8282"]
+    environment:
+      JELLYFIN_URL: http://192.168.0.10:8096   # ou http://jellyfin:8096 na mesma rede Docker
+      JELLYFIN_API_KEY: sua-chave
+    volumes:
+      - ./data:/data
+      - /caminho/da/midia:/media
+```
+
+</details>
+
+<br/>
+
+## 🏗️ Arquitetura
+
+```mermaid
+flowchart LR
+    B["🌐 Navegador"] -->|HTTP :8282| S
+
+    subgraph C["Container goanime-web"]
+        S["Node 24 · Hono<br/>API + front"]
+        Q[("Fila<br/>/data/jobs.json")]
+        G["goanime-bridge<br/>(Go · pkg/goanime)"]
+        F["FFmpeg / ffprobe"]
+        S <--> Q
+        S -->|subprocesso<br/>JSON · NDJSON| G
+        G --> F
+    end
+
+    G -->|HTTP| SRC["Fontes do GoAnime"]
+    F -->|.mp4| M[("/media")]
+    S -.->|refresh| J["Jellyfin"]
+    M --> J
+```
+
+| Pasta | O que tem |
 |---|---|
-| Anime | `/media/anime/<Nome>/Season <NN>/<Nome> S<NN>E<EE>.mp4` |
-| Série | `/media/series/<Nome>/Season <NN>/<Nome> S<NN>E<EE>.mp4` |
-| Filme | `/media/movie/<Nome> (<Ano>)/<Nome> (<Ano>).mp4` (sem ano: `/media/movie/<Nome>/<Nome>.mp4`) |
+| [`web/`](web) | Front em Vite + React 19 + Tailwind v4 + TanStack Query, com as abas Buscar, Downloads e Biblioteca |
+| [`server/`](server) | Backend em TypeScript (Hono): `goanime` (adaptador do bridge), `jobs` (fila), `library` (nomes, pastas, espaço livre), `jellyfin` (refresh) e `routes` (API). O build gera um arquivo só com esbuild |
+| [`bridge/`](bridge) | CLI Go sem estado em cima de `pkg/goanime`. Responde em JSON e manda o progresso em NDJSON; o backend só fala com o GoAnime por ele |
+| [`shared/`](shared) | Tipos da API usados pelo back e pelo front |
+| [`Dockerfile`](Dockerfile) | Imagem de 3 estágios: bridge Go → build Node → runtime com FFmpeg |
 
-O download vai primeiro para `/media/.goanime-tmp/` e só é movido para a biblioteca quando termina e passa no `ffprobe`. Assim o Jellyfin nunca vê arquivo pela metade. Um áudio por pasta: para ter Dublado e Legendado da mesma obra, use nomes diferentes (ex.: `Frieren` e `Frieren (Legendado)`).
+<details>
+<summary><b>API HTTP</b></summary>
 
-## Arquitetura
-
-```
-navegador ──► Node 24 (Hono, TypeScript) :8282
-                ├─ /            front compilado (Vite + React 19 + Tailwind v4 + TanStack Query)
-                ├─ /api/...     API JSON
-                ├─ fila de downloads (/data/jobs.json, 1 worker, 3 tentativas por episódio)
-                └─ subprocesso ──► goanime-bridge (Go, pkg/goanime) ──► ffmpeg / ffprobe
-```
-
-- **`bridge/`:** CLI Go sem estado (`goanime-bridge`) em cima de `pkg/goanime`. Responde em JSON e manda o progresso em NDJSON. O backend só fala com o GoAnime por ele.
-- **`server/`:** backend TypeScript. Fica em `src/goanime` (adaptador do bridge), `src/jobs` (fila), `src/library` (nomes, pastas, espaço livre), `src/jellyfin` (refresh) e `src/routes` (API). O build gera um arquivo só (`server/dist/index.js`, esbuild).
-- **`web/`:** frontend com as abas Buscar, Downloads e Biblioteca.
-- **`shared/`:** tipos da API usados pelo back e pelo front.
-- **`Dockerfile`:** imagem única de 3 estágios (bridge Go → build Node → runtime com ffmpeg).
-
-### Contrato do bridge
-
-```
-goanime-bridge search    --query Q [--scope all|ptbr|movietv] [--source NOME]
-goanime-bridge seasons   --ref REF
-goanime-bridge episodes  --ref REF [--season N] [--audio Dublado|Legendado]
-goanime-bridge download  --ref REF --episode N [--season N] [--audio A] --out ARQUIVO.part
-goanime-bridge --version
-```
-
-O stdout só tem JSON (`download` emite NDJSON: `resolving`, `progress`, `done` ou `error`), e os logs vão para o stderr. Códigos de saída: `0` ok, `1` outro erro, `2` uso inválido, `3` não encontrado, `4` erro da fonte, `5` cancelado (`SIGTERM`, apaga o parcial).
-
-Limitações conhecidas da v1:
-- As versões dublada e legendada do **AnimesFHD** são lidas da API do próprio site (`bridge/animesfhd.go`), porque a listagem de versões do GoAnime é interna.
-- O **AnimesDigital** não aparece na busca: a biblioteca pública devolve a página do player do Blogger, e não o vídeo.
-
-## API
+<br/>
 
 | Rota | O que faz |
 |---|---|
@@ -68,25 +254,30 @@ Limitações conhecidas da v1:
 
 Os erros vêm sempre em JSON: `{"error": "mensagem"}`.
 
-## Variáveis de ambiente
+</details>
 
-| Variável | Padrão | Uso |
-|---|---|---|
-| `PORT` | `8282` | porta HTTP |
-| `DATA_DIR` | `/data` | `jobs.json` (no container, `HOME=/data` guarda também o estado do GoAnime) |
-| `LIB_ANIME` / `LIB_SERIES` / `LIB_MOVIE` | `/media/anime`, `/media/series`, `/media/movie` | destinos e aba Biblioteca |
-| `TMP_DIR` | `/media/.goanime-tmp` | parciais; precisa estar no mesmo disco das bibliotecas |
-| `MIN_FREE_GB` | `20` | espaço mínimo livre para começar um episódio |
-| `GOANIME_BRIDGE` | `/usr/local/bin/goanime-bridge` | caminho do bridge |
-| `BRIDGE_TIMEOUT_S` | `90` | limite de `search`/`seasons`/`episodes` |
-| `DOWNLOAD_IDLE_S` | `600` | download sem nenhum evento por esse tempo é morto e conta como falha |
-| `JELLYFIN_URL` | `http://jellyfin:8096` | refresh da biblioteca |
-| `JELLYFIN_API_KEY` | vazio | sem ela o refresh é pulado (o Jellyfin acha os arquivos no scan dele) |
-| `PUBLIC_DIR` | `/app/public` | front compilado |
+<details>
+<summary><b>Contrato do bridge</b></summary>
 
-## Rodar localmente
+<br/>
 
-Requisitos: Node 24. Para o bridge real: Go 1.27 e ffmpeg/ffprobe no `PATH`.
+```
+goanime-bridge search    --query Q [--scope all|ptbr|movietv] [--source NOME]
+goanime-bridge seasons   --ref REF
+goanime-bridge episodes  --ref REF [--season N] [--audio Dublado|Legendado]
+goanime-bridge download  --ref REF --episode N [--season N] [--audio A] --out ARQUIVO.part
+goanime-bridge --version
+```
+
+O stdout só tem JSON (`download` emite NDJSON: `resolving`, `progress`, `done` ou `error`), e os logs vão para o stderr. Códigos de saída: `0` ok, `1` outro erro, `2` uso inválido, `3` não encontrado, `4` erro da fonte, `5` cancelado (`SIGTERM`, apaga o parcial).
+
+</details>
+
+<br/>
+
+## 🧑‍💻 Desenvolvimento
+
+Requisitos: Node 24. Para o bridge real: Go 1.27 e FFmpeg/ffprobe no `PATH`.
 
 ```bash
 npm ci
@@ -95,59 +286,35 @@ npm run dev:real         # compila bridge/ em .bin/ e usa o GoAnime de verdade
 npm run dev -- --reset   # apaga .dev/ (fila e bibliotecas locais) antes de subir
 ```
 
-Abra http://localhost:5173 (front com hot reload, proxy de `/api` para o backend em `:8282`, que reinicia sozinho a cada mudança em `server/`). Ctrl+C encerra os dois.
+Abra http://localhost:5173: front com hot reload e proxy de `/api` para o backend em `:8282`, que reinicia sozinho a cada mudança em `server/`. Ctrl+C encerra os dois.
 
-O script (`scripts/dev.mjs`) grava tudo em `.dev/` (`data/`, `anime/`, `series/`, `movie/`, `tmp/`) e usa `MIN_FREE_GB=0`.
-
-Para mudar isso, copie o exemplo e descomente o que quiser:
+O script ([`scripts/dev.mjs`](scripts/dev.mjs)) grava tudo em `.dev/` e usa `MIN_FREE_GB=0`. Para mudar isso, copie o exemplo e descomente o que quiser:
 
 ```bash
 cp .env.example .env
 ```
 
-O `.env` fica fora do git e aceita as variáveis da tabela acima, mais `DEV_BRIDGE=fake|real` (padrão do `npm run dev`; `--real` força o real). Caminhos relativos são relativos à raiz do repo. A ordem de prioridade é shell > `.env` > padrões de dev, então dá para sobrescrever uma vez só: `LIB_ANIME=~/Videos/anime npm run dev:real`.
+O `.env` fica fora do git e aceita as variáveis de [Configuração](#-configuração), mais `DEV_BRIDGE=fake|real`. Caminhos relativos são relativos à raiz do repo, e a prioridade é shell > `.env` > padrões de dev: `LIB_ANIME=~/Videos/anime npm run dev:real`.
 
-Build de produção sem Docker: `npm run build` e depois `PUBLIC_DIR=web/dist node --env-file-if-exists=.env server/dist/index.js`, rodando da raiz do repo. Aqui não há padrões de dev: as pastas que não estiverem no `.env` caem nos padrões de container (`/data`, `/media/...`).
-
-## Verificar
+### Testes
 
 ```bash
 npm test          # vitest do servidor e do front
 npm run lint      # ESLint + tsc --noEmit
-npm run build
-(cd bridge && go vet ./... && go test ./...)   # testes do bridge com servidor HTTP local, sem fonte real
+npm run build     # front (Vite) + servidor (esbuild)
+(cd bridge && go vet ./... && go test ./...)   # bridge, com servidor HTTP local e sem fonte real
 ```
 
-Com o app rodando:
+Build de produção sem Docker: `npm run build` e depois `PUBLIC_DIR=web/dist node --env-file-if-exists=.env server/dist/index.js`, da raiz do repo.
 
-```bash
-curl -s http://localhost:8282/healthz                 # → ok
-curl -s 'http://localhost:8282/api/search?q=naruto' | head -c 300
-```
+### CI e imagem
 
-Teste de ponta a ponta: aba **Buscar** → `naruto` → abrir o título → marcar o episódio 1 → **Baixar selecionados** → a aba **Downloads** mostra o progresso até `concluído` → o arquivo aparece na aba **Biblioteca** e no Jellyfin.
+O workflow [`docker.yml`](.github/workflows/docker.yml) roda lint, testes (Node e Go) e o build da imagem em todo pull request. A cada push na `main`, publica [`jramonalves/goanime-web`](https://hub.docker.com/r/jramonalves/goanime-web) no Docker Hub com as tags `latest` e `sha-<commit>`. Os secrets necessários estão no cabeçalho do workflow.
 
-## Docker
+<details>
+<summary><b>Atualizar o GoAnime</b></summary>
 
-Com compose (`docker-compose.yml`, imagem `jramonalves/goanime-web:latest` do Docker Hub):
-
-```bash
-docker compose up -d                              # http://localhost:8282
-docker compose pull && docker compose up -d       # atualizar
-```
-
-Os downloads vão para `./media` (`anime/`, `series/`, `movie/`) e a fila para `./data`. Para usar a pasta do Jellyfin, troque `./media` no compose pelo caminho dela. A imagem é só `linux/amd64`; o `platform` do compose faz ela rodar emulada em Mac com Apple Silicon.
-
-Sem compose:
-
-```bash
-docker run -d --init --platform linux/amd64 -p 8282:8282 \
-  -v "$PWD/data:/data" -v "$PWD/media:/media" jramonalves/goanime-web:latest
-```
-
-Para usar uma imagem compilada do código local, rode `docker build -t goanime-web .` e use `goanime-web` no lugar de `jramonalves/goanime-web:latest` (sem precisar do `--platform`).
-
-## Atualizar o GoAnime
+<br/>
 
 1. Em `bridge/go.mod`, troque a versão de `github.com/alvarorichard/Goanime/v2` e rode `cd bridge && go mod tidy`.
 2. Rode `go vet ./... && go test ./...`.
@@ -161,4 +328,35 @@ Para usar uma imagem compilada do código local, rode `docker build -t goanime-w
    ffprobe -v error -show_entries format=duration:stream=codec_type /tmp/x.mp4.part
    ```
    Confira pelo menos AnimeFire, AnimesFHD Dublado (`--season 1 --audio Dublado`) e um filme do StartFlix.
-4. Se a API pública mudou, ajuste `bridge/` sem mudar o contrato acima. Assim o backend não muda.
+4. Se a API pública mudou, ajuste `bridge/` sem mudar o contrato do bridge. Assim o backend não muda.
+
+</details>
+
+<br/>
+
+## 🧩 Limitações conhecidas
+
+- As versões dublada e legendada do **AnimesFHD** são lidas da API do próprio site ([`bridge/animesfhd.go`](bridge/animesfhd.go)), porque a listagem de versões do GoAnime é interna.
+- O **AnimesDigital** não aparece na busca: a biblioteca pública devolve a página do player do Blogger, e não o vídeo.
+- A imagem publicada é só `linux/amd64`.
+
+<br/>
+
+## 🙏 Créditos
+
+<table>
+<tr>
+<td align="center" width="50%">
+<a href="https://github.com/alvarorichard/Goanime"><b>GoAnime</b></a><br/>
+<sub>Toda a busca e o download vêm do <code>pkg/goanime</code>. Este projeto é só uma interface web em cima dele.</sub>
+</td>
+<td align="center" width="50%">
+<a href="https://jellyfin.org"><b>Jellyfin</b></a><br/>
+<sub>O servidor de mídia que organiza e toca o que o GoAnime Web baixa.</sub>
+</td>
+</tr>
+</table>
+
+## ⚠️ Aviso
+
+O GoAnime Web não hospeda nem distribui nenhum conteúdo. Ele só automatiza o que o GoAnime já faz a partir de fontes de terceiros. Você é responsável por usá-lo de acordo com as leis do seu país.
