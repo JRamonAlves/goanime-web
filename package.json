@@ -4,7 +4,8 @@
   "type": "module",
   "workspaces": ["shared", "server", "web"],
   "scripts": {
-    "dev": "npm run dev -w server & npm run dev -w web",
+    "dev": "node scripts/dev.mjs",
+    "dev:real": "node scripts/dev.mjs --real",
     "build": "npm run build -w web && npm run build -w server",
     "test": "npm test -w server -w web",
     "lint": "eslint . && npm run typecheck -w shared -w server -w web"

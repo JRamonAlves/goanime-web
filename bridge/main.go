@@ -49,7 +49,7 @@ func redirectStdout() {
 		return
 	}
 	out = os.NewFile(uintptr(fd), "stdout")
-	_ = syscall.Dup3(2, 1, 0)
+	_ = dupTo(2, 1)
 	os.Stdout = os.Stderr
 }
 

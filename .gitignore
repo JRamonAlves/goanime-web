@@ -4,3 +4,4 @@ data/
 *.part
 /bridge/goanime-bridge
 /.bin/
+/.dev/

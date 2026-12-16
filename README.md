@@ -90,22 +90,14 @@ Requisitos: Node 24. Para o bridge real: Go 1.27 e ffmpeg/ffprobe no `PATH`.
 
 ```bash
 npm ci
-
-# Com o bridge falso (sem rede, sem Go): dados fixos e download de um MP4 de exemplo
-mkdir -p /tmp/gaw/{data,anime,series,movie,tmp}
-GOANIME_BRIDGE=$PWD/server/test/fake-bridge.mjs \
-DATA_DIR=/tmp/gaw/data LIB_ANIME=/tmp/gaw/anime LIB_SERIES=/tmp/gaw/series \
-LIB_MOVIE=/tmp/gaw/movie TMP_DIR=/tmp/gaw/tmp MIN_FREE_GB=0 \
-npm run dev
-# Front com hot reload: http://localhost:5173 (proxy de /api para :8282)
+npm run dev              # bridge falso: sem rede e sem Go, dados fixos e download de um MP4 de exemplo
+npm run dev:real         # compila bridge/ em .bin/ e usa o GoAnime de verdade
+npm run dev -- --reset   # apaga .dev/ (fila e bibliotecas locais) antes de subir
 ```
 
-Para usar o bridge real, compile e aponte `GOANIME_BRIDGE` para ele:
+Abra http://localhost:5173 (front com hot reload, proxy de `/api` para o backend em `:8282`, que reinicia sozinho a cada mudança em `server/`). Ctrl+C encerra os dois.
 
-```bash
-(cd bridge && go build -o ../.bin/goanime-bridge .)
-GOANIME_BRIDGE=$PWD/.bin/goanime-bridge DATA_DIR=/tmp/gaw/data ... npm run dev
-```
+O script (`scripts/dev.mjs`) grava tudo em `.dev/` (`data/`, `anime/`, `series/`, `movie/`, `tmp/`) e usa `MIN_FREE_GB=0`. Qualquer variável da tabela acima já definida no ambiente tem prioridade, por exemplo `GOANIME_BRIDGE=/outro/bridge npm run dev` ou `LIB_ANIME=~/Videos/anime npm run dev:real`.
 
 Build de produção sem Docker: `npm run build` e depois `PUBLIC_DIR=web/dist node server/dist/index.js` (com as mesmas variáveis).
 
