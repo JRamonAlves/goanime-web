@@ -71,15 +71,30 @@ export function pickMedia(list: Media[], wanted: string): Media | undefined {
 }
 
 /**
- * Texto do AniList sem HTML, sem a linha "(Source: …)" e com espaços juntos.
- * Depois de tirar as tags, nenhum "<" ou ">" fica (nem como &lt;/&gt;): o
- * resultado nunca forma uma tag, mesmo com tags quebradas ou aninhadas.
+ * Tira as tags sem regex: o que está entre "<" e ">" some (também em tags
+ * quebradas ou aninhadas, como "<scr<script>ipt>") e "<"/">" soltos também.
+ * Assim o resultado nunca forma uma tag. `<br>` vira espaço.
  */
+function stripTags(html: string): string {
+  let out = "";
+  let tag = "";
+  let depth = 0;
+  for (const ch of html) {
+    if (ch === "<") {
+      depth++;
+      tag = "";
+    } else if (ch === ">") {
+      if (depth > 0 && --depth === 0 && /^br\b/i.test(tag)) out += " ";
+    } else if (depth > 0) tag += ch;
+    else out += ch;
+  }
+  return out;
+}
+
+/** Texto do AniList sem HTML, sem a linha "(Source: …)" e com espaços juntos. */
 function plain(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<[^>]*>/g, "")
-    .replace(/[<>]|&lt;|&gt;/gi, "")
+  return stripTags(html)
+    .replace(/&lt;|&gt;/gi, "")
     .replace(/\(Source:[^)]*\)/gi, "")
     .replace(/&quot;/g, '"')
     .replace(/&#039;|&apos;/g, "'")

@@ -71,7 +71,7 @@ describe("MetaService", () => {
     const { fetch } = fakeAniList({ Frieren: { ...FRIEREN, description: "A <scr<script>ipt>elfa</i> viaja &lt;b&gt;." } });
     const meta = new MetaService({ fetch });
     const out = await meta.lookup([q("a", "Frieren")]);
-    expect(out.get("a")?.synopsis).toBe("A iptelfa viaja b.");
+    expect(out.get("a")?.synopsis).toBe("A elfa viaja b.");
   });
 
   it("busca vários títulos numa requisição só e guarda em cache", async () => {
