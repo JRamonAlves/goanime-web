@@ -203,6 +203,8 @@ export class MetaService {
       waits.add(settled);
     }
     await Promise.all(waits);
+    // Entrada vencida que não deu para renovar (limite ou falha) ainda vale:
+    // nota e ano quase não mudam, e a próxima busca tenta renovar de novo.
     for (const q of queries) {
       const hit = this.cache.get(cacheKey(q));
       if (!out.has(q.key) && hit) out.set(q.key, hit.meta);
