@@ -106,7 +106,17 @@ function killTree(p: ReturnType<typeof spawn>) {
 
 /** Adaptador que roda o goanime-bridge com stdin fechado, timeout e validação zod. */
 export class BridgeGoAnime implements GoAnime {
-  constructor(private readonly opts: BridgeOptions) {}
+  private readonly opts: BridgeOptions;
+
+  constructor(opts: BridgeOptions) {
+    this.opts = { ...opts };
+  }
+
+  /** Troca os tempos limite (tela Configurações); vale para os próximos processos. */
+  configure(t: Pick<BridgeOptions, "timeoutMs" | "idleMs">): void {
+    this.opts.timeoutMs = t.timeoutMs;
+    this.opts.idleMs = t.idleMs;
+  }
 
   private log(msg: string) {
     (this.opts.log ?? console.error)(msg);

@@ -105,3 +105,59 @@ export interface Disk {
 export interface ApiError {
   error: string;
 }
+
+// Configurações (tela Configurações; issue #6).
+
+/** `all`: `POST /Library/Refresh`; `library`: só a biblioteca do tipo baixado (`/Items/{id}/Refresh`). */
+export type JellyfinRefreshMode = "all" | "library";
+
+export interface JellyfinLibrary {
+  id: string;
+  name: string;
+  /** `tvshows`, `movies`, `mixed`… (ausente em bibliotecas sem tipo). */
+  collectionType?: string;
+}
+
+export interface JellyfinSettingsView {
+  enabled: boolean;
+  url: string;
+  /** API key mascarada (só os 4 últimos caracteres); vazia sem chave. */
+  apiKey: string;
+  apiKeySet: boolean;
+  refreshMode: JellyfinRefreshMode;
+  /** Biblioteca do Jellyfin (ItemId) de cada tipo, para o refresh por biblioteca. */
+  libraryIds: Partial<Record<MediaType, string>>;
+}
+
+/** Configurações efetivas (settings.json sobre as variáveis de ambiente). */
+export interface SettingsView {
+  jellyfin: JellyfinSettingsView;
+  /** Pasta de cada biblioteca no disco. */
+  folders: Record<MediaType, string>;
+  minFreeGb: number;
+  bridgeTimeoutS: number;
+  downloadIdleS: number;
+}
+
+/**
+ * Corpo do `PUT /api/settings`: só o que muda. `jellyfin.apiKey` ausente mantém a
+ * chave; `""` remove. Trocar a URL com chave salva exige mandar a chave de novo.
+ * `jellyfin.libraryIds` substitui o mapa inteiro.
+ */
+export interface SettingsUpdate {
+  jellyfin?: Partial<Omit<JellyfinSettingsView, "apiKeySet">>;
+  folders?: Partial<Record<MediaType, string>>;
+  minFreeGb?: number;
+  bridgeTimeoutS?: number;
+  downloadIdleS?: number;
+}
+
+/** `POST /api/settings/jellyfin/test`. Sem `apiKey`, usa a salva (só com a URL salva). */
+export interface JellyfinTestRequest {
+  url: string;
+  apiKey?: string;
+}
+
+export type JellyfinTestResult =
+  | { ok: true; serverName: string; version: string; libraries: JellyfinLibrary[] }
+  | { ok: false; error: string };

@@ -6,9 +6,13 @@ import type {
   Disk,
   Episode,
   Job,
+  JellyfinTestRequest,
+  JellyfinTestResult,
   LibraryItem,
   Scope,
   Season,
+  SettingsUpdate,
+  SettingsView,
   Title,
 } from "@goanime-web/shared";
 import { isActive } from "./lib/logic.ts";
@@ -40,6 +44,9 @@ const post = <T,>(path: string, body?: unknown) =>
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+
+const put = <T,>(path: string, body: unknown) =>
+  request<T>(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 // O servidor guarda id → ref por 1 h; refaça a busca antes disso.
 const TITLE_STALE = 30 * 60 * 1000;
@@ -110,5 +117,43 @@ export function useJobAction() {
       else await post<Job>(`/api/jobs/${id}/${action}`);
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+}
+
+export function useSettings() {
+  return useQuery({ queryKey: ["settings"], queryFn: () => request<SettingsView>("/api/settings") });
+}
+
+export function useSaveSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (update: SettingsUpdate) => put<SettingsView>("/api/settings", update),
+    onSuccess: (view) => {
+      qc.setQueryData(["settings"], view);
+      // Pastas e espaço mínimo mudam a biblioteca e o indicador de disco.
+      void qc.invalidateQueries({ queryKey: ["library"] });
+      void qc.invalidateQueries({ queryKey: ["disk"] });
+    },
+  });
+}
+
+/**
+ * Bibliotecas do Jellyfin salvo (URL e chave salvas), para mostrar os nomes do
+ * mapeamento sem precisar testar a conexão de novo. `maskedKey` muda a chave do
+ * cache quando a chave salva muda.
+ */
+export function useSavedJellyfinLibraries(url: string, maskedKey: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["jellyfin-libraries", url, maskedKey],
+    queryFn: () => post<JellyfinTestResult>("/api/settings/jellyfin/test", { url } satisfies JellyfinTestRequest),
+    enabled,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+export function useTestJellyfin() {
+  return useMutation({
+    mutationFn: (req: JellyfinTestRequest) => post<JellyfinTestResult>("/api/settings/jellyfin/test", req),
   });
 }

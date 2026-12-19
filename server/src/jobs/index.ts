@@ -13,11 +13,14 @@ export { JobStore, type StoredJob } from "./store.ts";
 export interface JobDeps {
   goanime: GoAnime;
   store: JobStore;
-  roots: LibraryRoots;
+  /** Pastas atuais das bibliotecas (lidas a cada episódio: mudam pela tela Configurações). */
+  roots: () => LibraryRoots;
   tmpDir: string;
-  minFreeBytes: number;
+  /** Espaço livre mínimo atual para começar um episódio. */
+  minFreeBytes: () => number;
   freeBytes: (path: string) => Promise<number>;
-  refresh: () => Promise<RefreshResult>;
+  /** Refresh do Jellyfin depois de um job com arquivo novo do tipo dado. */
+  refresh: (type: MediaType) => Promise<RefreshResult>;
   /** Espera antes da 2ª e da 3ª tentativa. */
   retryDelaysMs?: number[];
   /** Pausa entre episódios. */
@@ -125,8 +128,9 @@ export class JobManager {
 
   /** Caminho final de um item; lança `NameError` se o nome for inválido. */
   destPath(job: Pick<NewJob, "mediaType" | "showName" | "season" | "year">, episode: string): string {
-    if (job.mediaType === "movie") return moviePath(this.deps.roots.libMovie, job.showName, job.year);
-    return episodePath(rootFor(this.deps.roots, job.mediaType), job.showName, job.season, episode);
+    const roots = this.deps.roots();
+    if (job.mediaType === "movie") return moviePath(roots.libMovie, job.showName, job.year);
+    return episodePath(rootFor(roots, job.mediaType), job.showName, job.season, episode);
   }
 
   async create(n: NewJob): Promise<Job> {
@@ -292,9 +296,10 @@ export class JobManager {
       } catch (err) {
         this.log(`jobs: não foi possível ler o espaço livre: ${(err as Error).message}`);
       }
-      if (free < this.deps.minFreeBytes) {
+      const minFree = this.deps.minFreeBytes();
+      if (free < minFree) {
         item.status = "failed";
-        item.error = `Pouco espaço em disco: ${gb(free)} GB livres, o mínimo é ${gb(this.deps.minFreeBytes)} GB`;
+        item.error = `Pouco espaço em disco: ${gb(free)} GB livres, o mínimo é ${gb(minFree)} GB`;
         return;
       }
       for (let attempt = 1; ; attempt++) {
@@ -369,7 +374,7 @@ export class JobManager {
     if (job.items.some((i) => i.status === "queued" || i.status === "running")) return;
     if (!job.pendingRefresh || !this.jobs.includes(job)) return;
     job.pendingRefresh = false;
-    const r = await this.deps.refresh();
+    const r = await this.deps.refresh(job.mediaType);
     if (!r.ok && !r.skipped) job.warning = r.error;
     this.touch(job);
     await this.save();

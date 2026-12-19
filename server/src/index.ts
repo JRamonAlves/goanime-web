@@ -3,21 +3,28 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { BridgeGoAnime } from "./goanime/index.ts";
-import { refreshLibrary } from "./jellyfin/index.ts";
+import { refreshAfterDownload } from "./jellyfin/index.ts";
 import { JobManager, JobStore } from "./jobs/index.ts";
 import { diskSpace } from "./library/index.ts";
+import { defaultSettings, minFreeBytesOf, rootsOf, SettingsStore, type Settings } from "./settings/index.ts";
 
 const cfg = loadConfig();
-const goanime = new BridgeGoAnime({ bridge: cfg.bridge, timeoutMs: cfg.bridgeTimeoutMs, idleMs: cfg.downloadIdleMs });
-const roots = { libAnime: cfg.libAnime, libSeries: cfg.libSeries, libMovie: cfg.libMovie };
+// Variáveis de ambiente são o padrão; o que foi salvo na tela Configurações vence.
+const settings = new SettingsStore(join(cfg.dataDir, "settings.json"), defaultSettings(cfg));
+await settings.load();
+
+const timeouts = (s: Settings) => ({ timeoutMs: s.bridgeTimeoutS * 1000, idleMs: s.downloadIdleS * 1000 });
+const goanime = new BridgeGoAnime({ bridge: cfg.bridge, ...timeouts(settings.get()) });
+settings.onChange((s) => goanime.configure(timeouts(s)));
+
 const jobs = new JobManager({
   goanime,
   store: new JobStore(join(cfg.dataDir, "jobs.json")),
-  roots,
+  roots: () => rootsOf(settings.get()),
   tmpDir: cfg.tmpDir,
-  minFreeBytes: cfg.minFreeBytes,
+  minFreeBytes: () => minFreeBytesOf(settings.get()),
   freeBytes: async (p) => (await diskSpace(p)).freeBytes,
-  refresh: () => refreshLibrary({ url: cfg.jellyfinUrl, apiKey: cfg.jellyfinApiKey }),
+  refresh: (type) => refreshAfterDownload(settings.get().jellyfin, type),
 });
 await jobs.init();
 
@@ -26,8 +33,7 @@ const app = createApp({
   publicDir: cfg.publicDir,
   goanime,
   jobs,
-  roots,
-  minFreeBytes: cfg.minFreeBytes,
+  settings,
   // O disco que importa é o das bibliotecas (/media); TMP_DIR fica nele.
   disk: () => diskSpace(cfg.tmpDir),
 });
