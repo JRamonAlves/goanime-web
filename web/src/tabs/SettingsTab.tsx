@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import type { JellyfinLibrary, MediaType, SettingsView } from "@goanime-web/shared";
-import { useSaveSettings, useSettings, useTestJellyfin } from "../api.ts";
+import { useSavedJellyfinLibraries, useSaveSettings, useSettings, useTestJellyfin } from "../api.ts";
 import { buildUpdate, formFromView, type SettingsForm } from "../lib/settings.ts";
 import { Button, Chip, cx, ErrorBox, inputClass, Spinner } from "../ui.tsx";
 
@@ -24,7 +24,7 @@ export function SettingsTab() {
       <ErrorBox error={settings.error} />
       {/* A key recria o formulário com os valores salvos depois de cada gravação. */}
       {settings.data && (
-        <SettingsEditor key={JSON.stringify(settings.data)} view={settings.data} saved={saved} onSaved={setSaved} />
+        <SettingsEditor key={JSON.stringify(settings.data)} view={settings.data} justSaved={saved} onSaved={setSaved} />
       )}
     </section>
   );
@@ -32,11 +32,11 @@ export function SettingsTab() {
 
 function SettingsEditor({
   view,
-  saved,
+  justSaved,
   onSaved,
 }: {
   view: SettingsView;
-  saved: boolean;
+  justSaved: boolean;
   onSaved: (saved: boolean) => void;
 }) {
   const [form, setForm] = useState<SettingsForm>(() => formFromView(view));
@@ -53,7 +53,25 @@ function SettingsEditor({
   const dirty = !built.ok || Object.keys(built.update).length > 0;
   const urlChanged = form.url.trim() !== view.jellyfin.url;
   const needsKey = urlChanged && view.jellyfin.apiKeySet && !form.apiKey.trim() && !form.removeKey;
-  const libraries = test.data?.ok ? test.data.libraries : undefined;
+  // Com a URL e a chave salvas, os nomes das bibliotecas vêm sem clicar em "Testar conexão".
+  const usesSaved = !urlChanged && !form.apiKey.trim() && !form.removeKey;
+  const saved = useSavedJellyfinLibraries(
+    view.jellyfin.url,
+    view.jellyfin.apiKey,
+    view.jellyfin.apiKeySet && form.refreshMode === "library" && usesSaved,
+  );
+  const libraries = test.data?.ok
+    ? test.data.libraries
+    : usesSaved && saved.data?.ok
+      ? saved.data.libraries
+      : undefined;
+  const librariesHint = libraries
+    ? "Escolha a biblioteca do Jellyfin de cada tipo. Sem biblioteca, o tipo atualiza todas."
+    : usesSaved && saved.isFetching
+      ? "Lendo as bibliotecas do Jellyfin…"
+      : usesSaved && saved.data && !saved.data.ok
+        ? `Não foi possível listar as bibliotecas (${saved.data.error}). Teste a conexão.`
+        : "Teste a conexão para listar as bibliotecas do Jellyfin.";
 
   const onSave = () => {
     if (!built.ok) return;
@@ -82,7 +100,14 @@ function SettingsEditor({
           Avisar o Jellyfin quando um download termina com algo novo
         </label>
         <Field label="URL do servidor" hint="Como o GoAnime Web enxerga o Jellyfin (ex.: http://jellyfin:8096).">
-          <input className={`${inputClass} w-full`} value={form.url} onChange={(e) => set({ url: e.target.value })} />
+          {(control) => (
+            <input
+              {...control}
+              className={`${inputClass} w-full`}
+              value={form.url}
+              onChange={(e) => set({ url: e.target.value })}
+            />
+          )}
         </Field>
         <Field
           label="API key"
@@ -92,24 +117,27 @@ function SettingsEditor({
               : "Crie em Painel → Chaves de API no Jellyfin. A chave salva nunca volta inteira para o navegador."
           }
         >
-          <div className="flex gap-2">
-            <input
-              type="password"
-              autoComplete="off"
-              className={`${inputClass} min-w-0 flex-1`}
-              placeholder={
-                form.removeKey ? "Será removida ao salvar" : view.jellyfin.apiKeySet ? `Salva (${view.jellyfin.apiKey}): deixe vazio para manter` : "Cole a API key"
-              }
-              value={form.apiKey}
-              disabled={form.removeKey}
-              onChange={(e) => set({ apiKey: e.target.value })}
-            />
-            {view.jellyfin.apiKeySet && (
-              <Button variant="ghost" onClick={() => set({ removeKey: !form.removeKey, apiKey: "" })}>
-                {form.removeKey ? "Manter chave" : "Remover chave"}
-              </Button>
-            )}
-          </div>
+          {(control) => (
+            <div className="flex gap-2">
+              <input
+                {...control}
+                type="password"
+                autoComplete="off"
+                className={`${inputClass} min-w-0 flex-1`}
+                placeholder={
+                  form.removeKey ? "Será removida ao salvar" : view.jellyfin.apiKeySet ? `Salva (${view.jellyfin.apiKey}): deixe vazio para manter` : "Cole a API key"
+                }
+                value={form.apiKey}
+                disabled={form.removeKey}
+                onChange={(e) => set({ apiKey: e.target.value })}
+              />
+              {view.jellyfin.apiKeySet && (
+                <Button variant="ghost" onClick={() => set({ removeKey: !form.removeKey, apiKey: "" })}>
+                  {form.removeKey ? "Manter chave" : "Remover chave"}
+                </Button>
+              )}
+            </div>
+          )}
         </Field>
         <div className="space-y-2">
           <Button onClick={onTest} disabled={test.isPending || !form.url.trim()}>
@@ -118,7 +146,7 @@ function SettingsEditor({
           <ErrorBox error={test.error} />
           {test.data && <TestResult result={test.data} />}
         </div>
-        <Field label="Depois do download">
+        <FieldGroup label="Depois do download">
           <div className="flex flex-wrap gap-2">
             <Chip active={form.refreshMode === "all"} onClick={() => set({ refreshMode: "all" })}>
               Atualizar todas as bibliotecas
@@ -127,14 +155,10 @@ function SettingsEditor({
               Só a biblioteca do que foi baixado
             </Chip>
           </div>
-        </Field>
+        </FieldGroup>
         {form.refreshMode === "library" && (
           <div className="space-y-2">
-            <p className="text-xs text-zinc-500">
-              {libraries
-                ? "Escolha a biblioteca do Jellyfin de cada tipo. Sem biblioteca, o tipo atualiza todas."
-                : "Teste a conexão para listar as bibliotecas do Jellyfin."}
-            </p>
+            <p className="text-xs text-zinc-500">{librariesHint}</p>
             {TYPES.map((t) => (
               <LibrarySelect
                 key={t.value}
@@ -155,11 +179,14 @@ function SettingsEditor({
         </p>
         {TYPES.map((t) => (
           <Field key={t.value} label={t.label}>
-            <input
-              className={`${inputClass} w-full font-mono`}
-              value={form.folders[t.value]}
-              onChange={(e) => set({ folders: { ...form.folders, [t.value]: e.target.value } })}
-            />
+            {(control) => (
+              <input
+                {...control}
+                className={`${inputClass} w-full font-mono`}
+                value={form.folders[t.value]}
+                onChange={(e) => set({ folders: { ...form.folders, [t.value]: e.target.value } })}
+              />
+            )}
           </Field>
         ))}
       </Card>
@@ -167,28 +194,37 @@ function SettingsEditor({
       <Card title="Limites">
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Espaço livre mínimo (GB)" hint="Abaixo disso o episódio não começa.">
-            <input
-              inputMode="decimal"
-              className={`${inputClass} w-full`}
-              value={form.minFreeGb}
-              onChange={(e) => set({ minFreeGb: e.target.value })}
-            />
+            {(control) => (
+              <input
+                {...control}
+                inputMode="decimal"
+                className={`${inputClass} w-full`}
+                value={form.minFreeGb}
+                onChange={(e) => set({ minFreeGb: e.target.value })}
+              />
+            )}
           </Field>
           <Field label="Tempo limite das fontes (s)" hint="Busca, temporadas e episódios.">
-            <input
-              inputMode="numeric"
-              className={`${inputClass} w-full`}
-              value={form.bridgeTimeoutS}
-              onChange={(e) => set({ bridgeTimeoutS: e.target.value })}
-            />
+            {(control) => (
+              <input
+                {...control}
+                inputMode="numeric"
+                className={`${inputClass} w-full`}
+                value={form.bridgeTimeoutS}
+                onChange={(e) => set({ bridgeTimeoutS: e.target.value })}
+              />
+            )}
           </Field>
           <Field label="Download sem progresso (s)" hint="Depois disso o download é encerrado.">
-            <input
-              inputMode="numeric"
-              className={`${inputClass} w-full`}
-              value={form.downloadIdleS}
-              onChange={(e) => set({ downloadIdleS: e.target.value })}
-            />
+            {(control) => (
+              <input
+                {...control}
+                inputMode="numeric"
+                className={`${inputClass} w-full`}
+                value={form.downloadIdleS}
+                onChange={(e) => set({ downloadIdleS: e.target.value })}
+              />
+            )}
           </Field>
         </div>
       </Card>
@@ -210,7 +246,7 @@ function SettingsEditor({
           >
             Descartar
           </Button>
-          {saved && !dirty && <span className="text-sm text-emerald-300">Configurações salvas</span>}
+          {justSaved && !dirty && <span className="text-sm text-emerald-300">Configurações salvas</span>}
         </div>
       </div>
     </form>
@@ -265,12 +301,47 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+const labelClass = "block text-xs font-medium uppercase tracking-wide text-zinc-400";
+
+/**
+ * Campo com rótulo e dica. O rótulo dá nome só ao controle (via `id`) e a dica
+ * vira a descrição dele, para o nome lido pelo leitor de tela ser só o rótulo.
+ */
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: (control: { id: string; "aria-describedby"?: string }) => ReactNode;
+}) {
+  const id = useId();
+  const hintId = `${id}-hint`;
   return (
-    <label className="block space-y-1.5">
-      <span className="block text-xs font-medium uppercase tracking-wide text-zinc-400">{label}</span>
+    <div className="space-y-1.5">
+      <label htmlFor={id} className={labelClass}>
+        {label}
+      </label>
+      {children({ id, "aria-describedby": hint ? hintId : undefined })}
+      {hint && (
+        <p id={hintId} className="text-xs text-zinc-500">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Grupo de botões com um título (os chips de opção). */
+function FieldGroup({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <div role="group" aria-labelledby={id} className="space-y-1.5">
+      <p id={id} className={labelClass}>
+        {label}
+      </p>
       {children}
-      {hint && <span className="block text-xs text-zinc-500">{hint}</span>}
-    </label>
+    </div>
   );
 }

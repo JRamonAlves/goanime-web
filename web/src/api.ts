@@ -137,6 +137,21 @@ export function useSaveSettings() {
   });
 }
 
+/**
+ * Bibliotecas do Jellyfin salvo (URL e chave salvas), para mostrar os nomes do
+ * mapeamento sem precisar testar a conexão de novo. `maskedKey` muda a chave do
+ * cache quando a chave salva muda.
+ */
+export function useSavedJellyfinLibraries(url: string, maskedKey: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["jellyfin-libraries", url, maskedKey],
+    queryFn: () => post<JellyfinTestResult>("/api/settings/jellyfin/test", { url } satisfies JellyfinTestRequest),
+    enabled,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
 export function useTestJellyfin() {
   return useMutation({
     mutationFn: (req: JellyfinTestRequest) => post<JellyfinTestResult>("/api/settings/jellyfin/test", req),
