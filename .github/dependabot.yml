@@ -15,6 +15,11 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+    ignore:
+      # Os tipos acompanham o Node usado em produção (24, ver Dockerfile e CI);
+      # o major sobe junto com a troca de Node, feita à mão.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
 
   # Go: módulo do bridge.
   - package-ecosystem: gomod
