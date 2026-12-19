@@ -65,7 +65,7 @@ jobs:
           if [ -z "$IMAGE" ]; then IMAGE="${USERNAME:-local}/goanime-web"; fi
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/metadata-action@v5
+      - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ${{ steps.name.outputs.image }}
