@@ -1,0 +1,54 @@
+# Atualizações automáticas de dependências (Dependabot).
+# Toda segunda-feira o Dependabot abre PRs com as versões novas.
+# Minor e patch vêm agrupados num PR por ecossistema; major vem num PR próprio.
+version: 2
+
+updates:
+  # npm: um único package-lock.json na raiz cobre os workspaces shared, server e web.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: deps
+    groups:
+      npm:
+        update-types: [minor, patch]
+
+  # Go: módulo do bridge.
+  - package-ecosystem: gomod
+    directory: /bridge
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: deps
+    groups:
+      go:
+        update-types: [minor, patch]
+
+  # Actions usadas nos workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  # Imagens base do Dockerfile (golang e node).
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: docker
+    ignore:
+      # Fica no Node 24 (LTS); a troca de versão major do Node é feita à mão.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
