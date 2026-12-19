@@ -138,6 +138,9 @@ func download(ctx context.Context, a *types.Anime, epNum string, season int, aud
 	emit(event{Type: "resolving"})
 	a, done, err := playable(ctx, a)
 	if err != nil {
+		if ctx.Err() != nil {
+			return &dlError{canceled: true}
+		}
 		return err
 	}
 	defer done()

@@ -28,6 +28,10 @@ func TestPanelTitleOf(t *testing.T) {
 			"https://topcine.example/filme/matrix",
 			`<iframe src="https://www.youtube.com/embed/x"></iframe><iframe src="https://azullog.top/filme/603"></iframe>`,
 			panelTitle{series: false, tmdb: 603}},
+		{"TopCine: a rejected series player does not make the movie a series", types.SourceTopCine,
+			"https://topcine.example/filme/matrix",
+			`<iframe src="https://azullog.top/serie/0/1/1"></iframe><iframe src="https://azullog.top/filme/603"></iframe>`,
+			panelTitle{series: false, tmdb: 603}},
 		{"Pobreflix embedded movie JSON wins over the #view shell", types.SourcePobreflix,
 			"https://pobreflix.example/filme/verity-dublado.html",
 			`<div id="view" data-video-id="1" data-tmdb-id="999"></div>
@@ -120,8 +124,11 @@ func fakeSites(t *testing.T, pages map[string]string, imdbByTMDB map[string]stri
 	mux.HandleFunc("/sparql", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("query")
 		var bindings []string
-		for tmdb, imdb := range imdbByTMDB {
-			if strings.Contains(q, `wdt:P4947 "`+tmdb+`"`) {
+		for tmdb, imdbs := range imdbByTMDB {
+			if !strings.Contains(q, `wdt:P4947 "`+tmdb+`"`) {
+				continue
+			}
+			for _, imdb := range strings.Split(imdbs, ",") { // one row per linked item
 				bindings = append(bindings, `{"imdb":{"type":"literal","value":"`+imdb+`"}}`)
 			}
 		}
@@ -168,7 +175,7 @@ func TestTopCineSeriesPlaysThroughThePanel(t *testing.T) {
 func TestPobreflixMoviePlaysThroughThePanelByIMDbID(t *testing.T) {
 	site := fakeSites(t, map[string]string{
 		"/filmes/online/verity-dublado-1146972": `<div class="player" data-src="https://redeflixapi.click/filme/1146972"></div>`,
-	}, map[string]string{"1146972": "tt27714581"})
+	}, map[string]string{"1146972": "tt27714581,tt27714581"}) // two items, one IMDb id
 	ref := encodeRef(&types.Anime{Name: "Verity", URL: site + "/filmes/online/verity-dublado-1146972", Source: "Pobreflix"})
 
 	if got := runJSON(t, cmdSeasons, "--ref", ref); got != `[]` {
@@ -200,5 +207,30 @@ func TestPanelMovieWithoutIMDbID(t *testing.T) {
 	captureEvents(t)
 	if err := cmdSeasons([]string{"--ref", ref}); exitCode(err) != exitNotFound {
 		t.Fatalf("want not found, got %v", err)
+	}
+}
+
+func TestPanelMovieWithDistinctIMDbIDs(t *testing.T) {
+	site := fakeSites(t, map[string]string{
+		"/filme/ambiguo": `<iframe src="https://azullog.top/filme/4153"></iframe>`,
+	}, map[string]string{"4153": "tt0055548,tt0055549"})
+	ref := encodeRef(&types.Anime{Name: "Ambíguo", URL: site + "/filme/ambiguo", Source: "TopCine"})
+	captureEvents(t)
+	if err := cmdSeasons([]string{"--ref", ref}); exitCode(err) != exitNotFound {
+		t.Fatalf("two IMDb ids should not pick one, got %v", err)
+	}
+}
+
+func TestDownloadCanceledWhileResolvingThePanel(t *testing.T) {
+	site := fakeSites(t, map[string]string{
+		"/filme/matrix": `<iframe src="https://azullog.top/filme/603"></iframe>`,
+	}, map[string]string{"603": "tt0133093"})
+	captureEvents(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	a := &types.Anime{Name: "Matrix", URL: site + "/filme/matrix", Source: "TopCine"}
+	err := download(ctx, a, "1", 0, "", t.TempDir()+"/out.mp4")
+	if code, ev := reportDownloadError(ctx, err); code != exitCanceled || ev.Message != "canceled" {
+		t.Fatalf("got exit %d event %+v (%v)", code, ev, err)
 	}
 }

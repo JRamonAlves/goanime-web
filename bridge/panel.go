@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,11 +84,16 @@ func playerTitle(doc *goquery.Document, sel, attr string) (panelTitle, bool) {
 	)
 	doc.Find(sel).EachWithBreak(func(_ int, s *goquery.Selection) bool {
 		path := playerPath(s.AttrOr(attr, ""))
-		if m := seriesPlayerRe.FindStringSubmatch(path); m != nil {
-			t.tmdb, found = atoiPositive(m[1])
-			t.series = true
-		} else if m := moviePlayerRe.FindStringSubmatch(path); m != nil {
-			t.tmdb, found = atoiPositive(m[1])
+		for _, p := range []struct {
+			re     *regexp.Regexp
+			series bool
+		}{{seriesPlayerRe, true}, {moviePlayerRe, false}} {
+			if m := p.re.FindStringSubmatch(path); m != nil {
+				if id, ok := atoiPositive(m[1]); ok {
+					t, found = panelTitle{series: p.series, tmdb: id}, true
+				}
+				break
+			}
 		}
 		return !found
 	})
@@ -227,12 +233,22 @@ func imdbForMovie(ctx context.Context, tmdb int) (string, error) {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return "", fail(exitSource, "wikidata: %v", err)
 	}
+	// Rows come in no set order, and two items can carry the same TMDB id:
+	// only a single distinct IMDb id names the movie for sure.
+	var found []string
 	for _, row := range r.Results.Bindings {
-		if id := strings.TrimSpace(row.IMDb.Value); imdbIDRe.MatchString(id) {
-			return id, nil
+		if id := strings.TrimSpace(row.IMDb.Value); imdbIDRe.MatchString(id) && !slices.Contains(found, id) {
+			found = append(found, id)
 		}
 	}
-	return "", fail(exitNotFound, "movie (TMDB %d) has no IMDb id on Wikidata, which the video panel needs", tmdb)
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return "", fail(exitNotFound, "movie (TMDB %d) has no IMDb id on Wikidata, which the video panel needs", tmdb)
+	default:
+		return "", fail(exitNotFound, "movie (TMDB %d) has %d IMDb ids on Wikidata (%s), so the video panel cannot pick one", tmdb, len(found), strings.Join(found, ", "))
+	}
 }
 
 // playable returns a title the public library can list and stream. A TopCine
