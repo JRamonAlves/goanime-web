@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/alvarorichard/Goanime/v2/pkg/goanime"
 	"github.com/alvarorichard/Goanime/v2/pkg/goanime/types"
 )
@@ -49,26 +51,85 @@ func parse(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-func languageOf(src types.Source) string {
-	switch src {
-	case types.SourceHiAnime, types.SourceMiruro:
-		return "en"
-	case types.SourcePlutoTV:
-		return "unknown"
-	default:
-		return "ptbr"
-	}
+// sourceInfo is how the bridge offers one GoAnime source.
+type sourceInfo struct {
+	kind     string // anime | catalog (movies and series, with seasons and audios)
+	language string // ptbr | en | unknown
+	// readTitlePage is set for a catalogue the public library can search but
+	// not list or stream: it reads the TMDB id from the title page, and the
+	// bridge plays the title through the StartFlix panel, as GoAnime itself
+	// does (panel.go).
+	readTitlePage func(doc *goquery.Document, pageURL string) (panelTitle, bool)
+	// excluded says why the source is left out of search ("" = offered).
+	excluded string
 }
 
-func inScope(src types.Source, scope string) bool {
+var sourceInfos = map[types.Source]sourceInfo{
+	types.SourceAnimeFire: {kind: "anime", language: "ptbr"},
+	// Goyabu is off in GoAnime unless GOANIME_ENABLED_SOURCES names it, and
+	// answers HTTP 403 (GoAnime v2.0.6 release notes): it only shows up when
+	// enabled.
+	types.SourceGoyabu:     {kind: "anime", language: "ptbr"},
+	types.SourceHiAnime:    {kind: "anime", language: "en"},
+	types.SourceStartFlix:  {kind: "catalog", language: "ptbr"},
+	types.SourceTopCine:    {kind: "catalog", language: "ptbr", readTitlePage: topCineTitle},
+	types.SourceAnimeDrive: {kind: "anime", language: "ptbr"},
+	types.SourcePobreflix:  {kind: "catalog", language: "ptbr", readTitlePage: pobreflixTitle},
+	types.SourceAnroll:     {kind: "anime", language: "ptbr"},
+	types.SourceAnimesFHD:  {kind: "anime", language: "ptbr"},
+	types.SourceMiruro:     {kind: "anime", language: "en"},
+	types.SourceAnimesDigital: {kind: "anime", language: "ptbr",
+		// Checked 2026-12-18 on v2.0.5: series still resolve to a Blogger
+		// player page, and movies to an HLS host that did not answer.
+		excluded: "only Blogger player pages, which the public library cannot resolve to a video (MIN-3)"},
+	types.SourcePomfy: {kind: "catalog", language: "ptbr",
+		excluded: "the public library has no episodes or streams for it, and its player is not the StartFlix panel"},
+	types.SourcePlutoTV: {kind: "catalog", language: "unknown",
+		excluded: "the public library has no episodes or streams for it; playback needs GoAnime's own ad-free playlist rebuild"},
+}
+
+// offered returns how the bridge offers src, or false when it leaves it out.
+func offered(src types.Source) (sourceInfo, bool) {
+	info, ok := sourceInfos[src]
+	if !ok || info.excluded != "" || (info.readTitlePage == nil && !src.SupportsEpisodes()) {
+		return sourceInfo{}, false
+	}
+	return info, true
+}
+
+func inScope(info sourceInfo, scope string) bool {
 	switch scope {
 	case "ptbr":
-		return languageOf(src) == "ptbr"
+		return info.language == "ptbr"
 	case "movietv":
-		return src.IsCatalog()
+		return info.kind == "catalog"
 	default:
 		return true
 	}
+}
+
+// searchResults keeps the hits of the sources the bridge can download from,
+// within scope.
+func searchResults(res []*types.Anime, scope string) []searchResult {
+	out := make([]searchResult, 0, len(res))
+	for _, a := range res {
+		if a == nil || a.URL == "" {
+			continue
+		}
+		s, err := types.ParseSource(a.Source)
+		if err != nil {
+			continue
+		}
+		info, ok := offered(s)
+		if !ok || !inScope(info, scope) {
+			continue
+		}
+		out = append(out, searchResult{
+			Ref: encodeRef(a), Name: a.Name, Source: s.String(),
+			ImageURL: a.ImageURL, Kind: info.kind, Language: info.language,
+		})
+	}
+	return out
 }
 
 func cmdSearch(args []string) error {
@@ -104,27 +165,7 @@ func cmdSearch(args []string) error {
 		}
 		return fail(exitSource, "search failed: %v", err)
 	}
-	outList := make([]searchResult, 0, len(res))
-	for _, a := range res {
-		if a == nil || a.URL == "" {
-			continue
-		}
-		s, perr := types.ParseSource(a.Source)
-		// AnimesDigital only yields Blogger player pages, which the public
-		// library cannot resolve to a video (V1, MIN-3): no download in v1.
-		if perr != nil || !s.SupportsEpisodes() || !inScope(s, *scope) || s == types.SourceAnimesDigital {
-			continue
-		}
-		kind := "anime"
-		if s.IsCatalog() {
-			kind = "catalog"
-		}
-		outList = append(outList, searchResult{
-			Ref: encodeRef(a), Name: a.Name, Source: s.String(),
-			ImageURL: a.ImageURL, Kind: kind, Language: languageOf(s),
-		})
-	}
-	writeJSON(outList)
+	writeJSON(searchResults(res, *scope))
 	return nil
 }
 
@@ -160,6 +201,11 @@ func cmdSeasons(args []string) error {
 	if err != nil {
 		return err
 	}
+	a, done, err := playable(context.Background(), a)
+	if err != nil {
+		return err
+	}
+	defer done()
 	src, err := types.ParseSource(a.Source)
 	if err != nil {
 		return fail(exitUsage, "%v", err)
@@ -195,6 +241,7 @@ func cmdSeasons(args []string) error {
 }
 
 // listEpisodes returns the episodes for an anime, a catalogue season or a movie.
+// a must be playable (see playable).
 func listEpisodes(a *types.Anime, season int, audio string) ([]*types.Episode, error) {
 	src, err := types.ParseSource(a.Source)
 	if err != nil {
@@ -271,6 +318,11 @@ func cmdEpisodes(args []string) error {
 	if err != nil {
 		return err
 	}
+	a, done, err := playable(context.Background(), a)
+	if err != nil {
+		return err
+	}
+	defer done()
 	eps, err := listEpisodes(a, *season, *audio)
 	if err != nil {
 		return err

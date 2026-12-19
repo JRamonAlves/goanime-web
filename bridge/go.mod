@@ -2,7 +2,10 @@ module github.com/JRamonAlves/goanime-web/bridge
 
 go 1.27.5
 
-require github.com/alvarorichard/Goanime/v2 v2.0.5
+require (
+	github.com/PuerkitoBio/goquery v1.14.0
+	github.com/alvarorichard/Goanime/v2 v2.0.5
+)
 
 require (
 	charm.land/bubbles/v2 v2.2.2 // indirect
@@ -10,7 +13,6 @@ require (
 	charm.land/huh/v2 v2.0.3 // indirect
 	charm.land/lipgloss/v2 v2.1.1 // indirect
 	charm.land/log/v2 v2.0.1 // indirect
-	github.com/PuerkitoBio/goquery v1.14.0 // indirect
 	github.com/alvarorichard/enetx-g v1.1.1 // indirect
 	github.com/alvarorichard/enetx-http v1.0.49 // indirect
 	github.com/alvarorichard/enetx-quic-go v1.0.40 // indirect
