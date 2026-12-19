@@ -1,4 +1,5 @@
 // Cliente da API (seção 3.4) e hooks do TanStack Query.
+import { useRef } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CreateJobRequest,
@@ -16,7 +17,7 @@ import type {
   SettingsView,
   Title,
 } from "@goanime-web/shared";
-import { needsPolling } from "./lib/logic.ts";
+import { needsPolling, nextMetaPoll, type MetaPoll } from "./lib/logic.ts";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -66,12 +67,13 @@ export function useSearch(q: string, scope: Scope) {
 /**
  * Ano, nota e sinopse dos títulos (AniList, pelo servidor). Não bloqueia a busca.
  * O AniList aceita poucos títulos por minuto: enquanto faltar algum na resposta,
- * pede de novo a cada 20 s (por até 10 min). Os ids vão na ordem da tela.
+ * pede de novo a cada 20 s enquanto chegam títulos novos (veja `nextMetaPoll`). Os ids vão na ordem da tela.
  */
 const META_MAX_IDS = 200;
 
 export function useMeta(ids: string[]) {
   const key = ids.join(",");
+  const poll = useRef<MetaPoll>(undefined);
   return useQuery({
     queryKey: ["meta", key],
     // O servidor aceita até 200 ids por pedido: lotes juntados numa resposta só.
@@ -89,10 +91,10 @@ export function useMeta(ids: string[]) {
     gcTime: TITLE_STALE,
     retry: false,
     refetchInterval: (q) => {
-      const data = q.state.data;
-      // O AniList libera 25 títulos por minuto: 30 voltas (10 min) cobrem uma busca grande.
-      if (!data || q.state.dataUpdateCount > 30) return false;
-      return ids.some((id) => !(id in data)) ? 20_000 : false;
+      if (!q.state.data) return false;
+      const r = nextMetaPoll(poll.current, key, ids, q.state.data, q.state.dataUpdateCount);
+      poll.current = r.poll;
+      return r.delay;
     },
   });
 }

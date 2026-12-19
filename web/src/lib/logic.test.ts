@@ -12,6 +12,7 @@ import {
   imageAt,
   libraryMatch,
   needsPolling,
+  nextMetaPoll,
   markRange,
   spanBetween,
   titleAudios,
@@ -371,5 +372,46 @@ describe("needsPolling", () => {
     expect(needsPolling(running)).toBe(true);
     expect(needsPolling(parked)).toBe(false);
     expect(needsPolling({ status: "queued", items: [] } as unknown as Job)).toBe(true);
+  });
+});
+
+describe("nextMetaPoll", () => {
+  const ids = Array.from({ length: 300 }, (_, i) => `t${i}`);
+  const answered = (n: number) => Object.fromEntries(ids.slice(0, n).map((id) => [id, null]));
+
+  it("continua pedindo enquanto cada minuto traz títulos novos, mesmo numa busca enorme", () => {
+    let poll;
+    // 25 títulos por minuto = uma volta com novidade a cada três.
+    for (let round = 1; round <= 36; round++) {
+      const n = Math.min(300, Math.ceil(round / 3) * 25);
+      const r = nextMetaPoll(poll, "k", ids, answered(n), round);
+      poll = r.poll;
+      expect(r.delay).toBe(n < 300 ? 20_000 : false);
+    }
+  });
+
+  it("desiste depois de 2 min sem nenhum título novo", () => {
+    let poll;
+    const delays = [];
+    for (let round = 1; round <= 8; round++) {
+      const r = nextMetaPoll(poll, "k", ids, answered(10), round);
+      poll = r.poll;
+      delays.push(r.delay);
+    }
+    expect(delays.slice(0, 6)).toEqual(Array(6).fill(20_000));
+    expect(delays[6]).toBe(false);
+  });
+
+  it("chamado de novo sem resposta nova não conta como volta parada", () => {
+    let r = nextMetaPoll(undefined, "k", ids, answered(10), 1);
+    for (let i = 0; i < 10; i++) r = nextMetaPoll(r.poll, "k", ids, answered(10), 1);
+    expect(r.delay).toBe(20_000);
+  });
+
+  it("outra lista de ids recomeça a contagem", () => {
+    let r = nextMetaPoll(undefined, "a", ids, answered(10), 1);
+    for (let n = 2; n <= 7; n++) r = nextMetaPoll(r.poll, "a", ids, answered(10), n);
+    expect(r.delay).toBe(false);
+    expect(nextMetaPoll(r.poll, "b", ids, answered(10), 1).delay).toBe(20_000);
   });
 });

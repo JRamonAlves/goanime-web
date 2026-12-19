@@ -366,3 +366,38 @@ const TMDB_SIZE = /^(https:\/\/image\.tmdb\.org\/t\/p\/)[^/]+\//;
 export function imageAt(url: string | undefined, width: 342 | 500 | 780): string | undefined {
   return url?.replace(TMDB_SIZE, `$1w${width}/`);
 }
+
+/** Estado do polling de metadados entre uma resposta e outra. */
+export interface MetaPoll {
+  key: string;
+  updateCount: number;
+  answered: number;
+  idle: number;
+}
+
+const META_POLL_MS = 20_000;
+/** Voltas seguidas sem título novo antes de desistir (6 × 20 s = 2 min). */
+const META_MAX_IDLE = 6;
+
+/**
+ * Decide se pede os metadados de novo. O AniList libera 25 títulos por
+ * minuto, então numa busca grande várias voltas não trazem nada: só desiste
+ * depois de 2 min sem nenhum título novo, não por um número fixo de voltas.
+ * `null` conta como respondido (não achado é definitivo).
+ */
+export function nextMetaPoll(
+  prev: MetaPoll | undefined,
+  key: string,
+  ids: string[],
+  data: MetaMap | Record<string, unknown>,
+  updateCount: number,
+): { poll: MetaPoll; delay: number | false } {
+  const answered = ids.filter((id) => id in data).length;
+  if (prev && prev.key === key && prev.updateCount === updateCount) {
+    return { poll: prev, delay: answered < ids.length && prev.idle < META_MAX_IDLE ? META_POLL_MS : false };
+  }
+  const same = prev?.key === key;
+  const idle = same && answered <= prev.answered ? prev.idle + 1 : 0;
+  const poll = { key, updateCount, answered, idle };
+  return { poll, delay: answered < ids.length && idle < META_MAX_IDLE ? META_POLL_MS : false };
+}
