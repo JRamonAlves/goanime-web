@@ -70,11 +70,16 @@ export function pickMedia(list: Media[], wanted: string): Media | undefined {
   return [...list].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))[0];
 }
 
-/** Texto do AniList sem HTML, sem a linha "(Source: …)" e com espaços juntos. */
+/**
+ * Texto do AniList sem HTML, sem a linha "(Source: …)" e com espaços juntos.
+ * Depois de tirar as tags, nenhum "<" ou ">" fica (nem como &lt;/&gt;): o
+ * resultado nunca forma uma tag, mesmo com tags quebradas ou aninhadas.
+ */
 function plain(html: string): string {
   return html
     .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<[^>]+>/g, "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/[<>]|&lt;|&gt;/gi, "")
     .replace(/\(Source:[^)]*\)/gi, "")
     .replace(/&quot;/g, '"')
     .replace(/&#039;|&apos;/g, "'")

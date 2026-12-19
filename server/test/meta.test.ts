@@ -67,6 +67,13 @@ describe("MetaService", () => {
     });
   });
 
+  it("não deixa sobrar pedaço de tag na sinopse", async () => {
+    const { fetch } = fakeAniList({ Frieren: { ...FRIEREN, description: "A <scr<script>ipt>elfa</i> viaja &lt;b&gt;." } });
+    const meta = new MetaService({ fetch });
+    const out = await meta.lookup([q("a", "Frieren")]);
+    expect(out.get("a")?.synopsis).toBe("A iptelfa viaja b.");
+  });
+
   it("busca vários títulos numa requisição só e guarda em cache", async () => {
     const { fetch, calls } = fakeAniList({ Frieren: FRIEREN, Naruto: { ...FRIEREN, seasonYear: 2002, averageScore: 80 } });
     const meta = new MetaService({ fetch });
