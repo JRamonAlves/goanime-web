@@ -1,5 +1,6 @@
 // Cliente da API (seção 3.4) e hooks do TanStack Query.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CreateJobRequest,
   CreateJobResponse,
@@ -9,13 +10,14 @@ import type {
   JellyfinTestRequest,
   JellyfinTestResult,
   LibraryItem,
+  MetaResponse,
   Scope,
   Season,
   SettingsUpdate,
   SettingsView,
   Title,
 } from "@goanime-web/shared";
-import { isActive } from "./lib/logic.ts";
+import { needsPolling, nextMetaPoll, type MetaPoll } from "./lib/logic.ts";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -62,6 +64,41 @@ export function useSearch(q: string, scope: Scope) {
   });
 }
 
+/**
+ * Ano, nota e sinopse dos títulos (AniList, pelo servidor). Não bloqueia a busca.
+ * O AniList aceita poucos títulos por minuto: enquanto faltar algum na resposta,
+ * pede de novo a cada 20 s enquanto chegam títulos novos (veja `nextMetaPoll`). Os ids vão na ordem da tela.
+ */
+const META_MAX_IDS = 200;
+
+export function useMeta(ids: string[]) {
+  const key = ids.join(",");
+  const poll = useRef<MetaPoll>(undefined);
+  return useQuery({
+    queryKey: ["meta", key],
+    // O servidor aceita até 200 ids por pedido: lotes juntados numa resposta só.
+    queryFn: async () => {
+      const parts = [];
+      for (let i = 0; i < ids.length; i += META_MAX_IDS) {
+        parts.push(post<MetaResponse>("/api/meta", { ids: ids.slice(i, i + META_MAX_IDS) }));
+      }
+      return Object.assign({}, ...(await Promise.all(parts))) as MetaResponse;
+    },
+    enabled: ids.length > 0,
+    // Mudar o filtro muda a ordem dos ids: mantém as notas na tela enquanto atualiza.
+    placeholderData: keepPreviousData,
+    staleTime: TITLE_STALE,
+    gcTime: TITLE_STALE,
+    retry: false,
+    refetchInterval: (q) => {
+      if (!q.state.data) return false;
+      const r = nextMetaPoll(poll.current, key, ids, q.state.data, q.state.dataUpdateCount);
+      poll.current = r.poll;
+      return r.delay;
+    },
+  });
+}
+
 export function useSeasons(id: string) {
   return useQuery({
     queryKey: ["seasons", id],
@@ -89,7 +126,7 @@ export function useJobs() {
   return useQuery({
     queryKey: ["jobs"],
     queryFn: () => request<Job[]>("/api/jobs"),
-    refetchInterval: (q) => (q.state.data?.some(isActive) ? 2000 : false),
+    refetchInterval: (q) => (q.state.data?.some(needsPolling) ? 2000 : false),
   });
 }
 
@@ -109,10 +146,12 @@ export function useCreateJob() {
   });
 }
 
+export type JobAction = "cancel" | "retry" | "remove" | "pause" | "resume";
+
 export function useJobAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, action }: { id: string; action: "cancel" | "retry" | "remove" }): Promise<void> => {
+    mutationFn: async ({ id, action }: { id: string; action: JobAction }): Promise<void> => {
       if (action === "remove") await request<void>(`/api/jobs/${id}`, { method: "DELETE" });
       else await post<Job>(`/api/jobs/${id}/${action}`);
     },

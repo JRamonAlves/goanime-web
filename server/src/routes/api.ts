@@ -8,6 +8,7 @@ import type {
   Episode,
   JellyfinTestResult,
   MediaType,
+  MetaResponse,
   Season,
   SettingsUpdate,
   SettingsView,
@@ -16,6 +17,7 @@ import type {
 import { BridgeError, type BridgeTitle, type GoAnime } from "../goanime/index.ts";
 import { testConnection, type JellyfinOptions } from "../jellyfin/index.ts";
 import type { JobManager } from "../jobs/index.ts";
+import type { MetaQuery, MetaService } from "../meta/index.ts";
 import { listLibrary, NameError, rootFor } from "../library/index.ts";
 import { minFreeBytesOf, rootsOf, SettingsError, type SettingsStore } from "../settings/index.ts";
 
@@ -26,6 +28,8 @@ export interface ApiDeps {
   disk: () => Promise<{ freeBytes: number; totalBytes: number }>;
   /** Teste de conexão com o Jellyfin (padrão: `testConnection`). */
   testJellyfin?: (opts: JellyfinOptions) => Promise<JellyfinTestResult>;
+  /** Metadados (AniList). Sem ele, `/api/meta` devolve tudo sem dados. */
+  meta?: MetaService;
   /** Validade do cache `id → ref` (padrão 1 h). */
   titleTtlMs?: number;
   now?: () => number;
@@ -53,6 +57,7 @@ const createJobBody = z.object({
   year: z.number().int().min(1900).max(2100).optional(),
   episodes: z.union([z.literal("all"), z.array(episodeNumber).min(1).max(2000)]),
 });
+const metaBody = z.object({ ids: z.array(z.string().max(40)).max(200) });
 const libraryQuery = z.object({ type: z.enum(MEDIA_TYPES).optional() });
 const jellyfinTestBody = z.object({
   url: z.string().trim().max(500),
@@ -68,6 +73,16 @@ function titleId(ref: string): string {
 /** Fontes em que `--season` escolhe a temporada na própria fonte. */
 function hasSourceSeasons(t: BridgeTitle): boolean {
   return t.kind === "catalog" || /animesfhd/i.test(t.source);
+}
+
+/** Id do AniList guardado no ref do bridge (o `types.Anime` do GoAnime em base64). */
+function anilistIdOf(ref: string): number | undefined {
+  try {
+    const v = JSON.parse(Buffer.from(ref, "base64url").toString("utf8")) as { AnilistID?: unknown };
+    return typeof v.AnilistID === "number" && v.AnilistID > 0 ? v.AnilistID : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function zodMessage(err: z.ZodError): string {
@@ -134,6 +149,25 @@ export function apiRoutes(deps: ApiDeps) {
     } catch (err) {
       return bridgeFailure(c, err);
     }
+  });
+
+  api.post("/meta", async (c) => {
+    const body = metaBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return c.json({ error: "Envie { ids: [...] }" }, 400);
+    const out: MetaResponse = {};
+    const queries: MetaQuery[] = [];
+    for (const id of new Set(body.data.ids)) {
+      const t = lookup(id);
+      if (!t) continue;
+      // O AniList só tem anime; filmes e séries ficam sem dados por enquanto.
+      if (t.kind === "anime" && deps.meta) queries.push({ key: id, name: t.name, anilistId: anilistIdOf(t.ref) });
+      else out[id] = null;
+    }
+    // Ids sem resposta ainda (limite do AniList) ficam de fora: o front pede de novo.
+    if (deps.meta && queries.length > 0) {
+      for (const [id, meta] of await deps.meta.lookup(queries)) out[id] = meta;
+    }
+    return c.json(out);
   });
 
   api.get("/titles/:id/seasons", async (c) => {
@@ -222,6 +256,16 @@ export function apiRoutes(deps: ApiDeps) {
     return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
   });
 
+  api.post("/jobs/:id/pause", async (c) => {
+    const job = await deps.jobs.pause(c.req.param("id"));
+    return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
+  });
+
+  api.post("/jobs/:id/resume", async (c) => {
+    const job = await deps.jobs.resume(c.req.param("id"));
+    return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
+  });
+
   api.delete("/jobs/:id", async (c) => {
     const ok = await deps.jobs.remove(c.req.param("id"));
     return ok ? c.body(null, 204) : c.json({ error: "Job não encontrado" }, 404);
@@ -233,7 +277,13 @@ export function apiRoutes(deps: ApiDeps) {
     const types: MediaType[] = q.data.type ? [q.data.type] : [...MEDIA_TYPES];
     const roots = rootsOf(deps.settings.get());
     const lists = await Promise.all(types.map((t) => listLibrary(rootFor(roots, t), t)));
-    return c.json(lists.flat());
+    const covers = deps.jobs.covers();
+    return c.json(
+      lists.flat().map((item) => {
+        const imageUrl = covers.get(`${item.type}/${item.name}`);
+        return imageUrl ? { ...item, imageUrl } : item;
+      }),
+    );
   });
 
   api.get("/disk", async (c) => {

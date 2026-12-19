@@ -15,6 +15,8 @@ export interface Config {
   downloadIdleMs: number;
   jellyfinUrl: string;
   jellyfinApiKey: string;
+  /** Busca ano, nota e sinopse no AniList (METADATA=off desliga). */
+  metadata: boolean;
 }
 
 const GB = 1024 ** 3;
@@ -39,5 +41,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     downloadIdleMs: num(env.DOWNLOAD_IDLE_S, 600) * 1000,
     jellyfinUrl: env.JELLYFIN_URL ?? "http://jellyfin:8096",
     jellyfinApiKey: env.JELLYFIN_API_KEY ?? "",
+    metadata: !/^(off|false|0|no)$/i.test(env.METADATA ?? ""),
   };
 }

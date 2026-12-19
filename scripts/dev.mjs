@@ -60,7 +60,10 @@ if (real && !env.GOANIME_BRIDGE) {
   }
   env.GOANIME_BRIDGE = bin;
 }
-env.GOANIME_BRIDGE ||= join(root, "server", "test", "fake-bridge.mjs");
+const fakeBridge = join(root, "server", "test", "fake-bridge.mjs");
+env.GOANIME_BRIDGE ||= fakeBridge;
+// Bridge falso é sem rede: também não pergunta nada ao AniList (METADATA=on liga).
+if (env.GOANIME_BRIDGE === fakeBridge) env.METADATA ||= "off";
 
 const bins = join(root, "node_modules", ".bin");
 const procs = [

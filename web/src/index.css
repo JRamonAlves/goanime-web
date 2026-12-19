@@ -1,1 +1,172 @@
 @import "tailwindcss";
+
+/* Figtree (SIL OFL 1.1, veja assets/fonts/OFL.txt): Latin-1, pesos 300–900. */
+@font-face {
+  font-family: "Figtree";
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("./assets/fonts/figtree-latin.woff2") format("woff2");
+}
+
+/*
+ * Cores. Tinta escura com âmbar de projetor; o claro é papel quente com âmbar
+ * queimado. Contraste AA conferido para texto em bg, surface e raised.
+ * O tema segue o sistema; `data-theme` no <html> força claro ou escuro.
+ */
+:root {
+  color-scheme: light;
+  --c-bg: #f5f4f0;
+  --c-surface: #ffffff;
+  --c-raised: #ecebe6;
+  --c-line: #dad8d1;
+  --c-line-strong: #b9b6ad;
+  --c-ink: #1d1c1a;
+  --c-muted: #57554f;
+  --c-faint: #6b6861;
+  --c-accent: #a85a07;
+  --c-accent-hover: #8f4c05;
+  --c-accent-text: #934e05;
+  --c-on-accent: #ffffff;
+  --c-accent-soft: #a85a0714;
+  --c-ok: #1d7548;
+  --c-ok-soft: #1d754814;
+  --c-warn: #7c5800;
+  --c-warn-soft: #c48b0019;
+  --c-danger: #b4352a;
+  --c-danger-soft: #b4352a12;
+  --c-info: #235f9e;
+  --c-info-soft: #235f9e12;
+  --c-scrim: #1d1c1a99;
+  --c-focus: #1d1c1a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --c-bg: #121315;
+    --c-surface: #1a1b1e;
+    --c-raised: #232428;
+    --c-line: #2e3035;
+    --c-line-strong: #46484f;
+    --c-ink: #edebe6;
+    --c-muted: #a9a69e;
+    --c-faint: #8d8a82;
+    --c-accent: #eea444;
+    --c-accent-hover: #f5b862;
+    --c-accent-text: #f2b462;
+    --c-on-accent: #1b1206;
+    --c-accent-soft: #eea4441f;
+    --c-ok: #6cc59a;
+    --c-ok-soft: #6cc59a1f;
+    --c-warn: #e2b54b;
+    --c-warn-soft: #e2b54b1f;
+    --c-danger: #f07a6a;
+    --c-danger-soft: #f07a6a1f;
+    --c-info: #7fb2e5;
+    --c-info-soft: #7fb2e51f;
+    --c-scrim: #000000b3;
+    --c-focus: #f2b462;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg: #121315;
+  --c-surface: #1a1b1e;
+  --c-raised: #232428;
+  --c-line: #2e3035;
+  --c-line-strong: #46484f;
+  --c-ink: #edebe6;
+  --c-muted: #a9a69e;
+  --c-faint: #8d8a82;
+  --c-accent: #eea444;
+  --c-accent-hover: #f5b862;
+  --c-accent-text: #f2b462;
+  --c-on-accent: #1b1206;
+  --c-accent-soft: #eea4441f;
+  --c-ok: #6cc59a;
+  --c-ok-soft: #6cc59a1f;
+  --c-warn: #e2b54b;
+  --c-warn-soft: #e2b54b1f;
+  --c-danger: #f07a6a;
+  --c-danger-soft: #f07a6a1f;
+  --c-info: #7fb2e5;
+  --c-info-soft: #7fb2e51f;
+  --c-scrim: #000000b3;
+  --c-focus: #f2b462;
+}
+
+@theme inline {
+  --font-sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-raised: var(--c-raised);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-faint: var(--c-faint);
+  --color-accent: var(--c-accent);
+  --color-accent-hover: var(--c-accent-hover);
+  --color-accent-text: var(--c-accent-text);
+  --color-on-accent: var(--c-on-accent);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-ok: var(--c-ok);
+  --color-ok-soft: var(--c-ok-soft);
+  --color-warn: var(--c-warn);
+  --color-warn-soft: var(--c-warn-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-info: var(--c-info);
+  --color-info-soft: var(--c-info-soft);
+  --color-scrim: var(--c-scrim);
+  --color-focus: var(--c-focus);
+}
+
+@layer base {
+  html {
+    background: var(--c-bg);
+    color: var(--c-ink);
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--c-bg);
+    color: var(--c-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "tnum" 0;
+  }
+  /* Foco visível só para teclado, igual em todo o app. */
+  :focus-visible {
+    outline: 2px solid var(--c-focus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--c-accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Esqueleto de carregamento: um brilho lento, parado com movimento reduzido. */
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--c-raised) 25%, var(--c-line) 50%, var(--c-raised) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}

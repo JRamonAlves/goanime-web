@@ -15,6 +15,28 @@ export interface Title {
   language: Language;
 }
 
+/** Metadados do título (AniList; só anime por enquanto). Todos os campos são opcionais. */
+export interface TitleMeta {
+  year?: number;
+  /** Nota de 0 a 10, com uma casa. */
+  rating?: number;
+  synopsis?: string;
+  genres?: string[];
+  /** Episódios previstos na obra (não na fonte). */
+  episodes?: number;
+  /** Situação em PT-BR: "Finalizado", "Em exibição"… */
+  status?: string;
+  /** Formato do AniList: TV, MOVIE, OVA… */
+  format?: string;
+}
+
+/**
+ * `POST /api/meta`: id do título → metadados (`null` = sem dados). Ficam de fora
+ * os ids expirados e os que ainda não foram consultados (limite de 30 por minuto
+ * do AniList): peça de novo depois.
+ */
+export type MetaResponse = Record<string, TitleMeta | null>;
+
 /** Temporada. Lista vazia em `/seasons` = filme. */
 export interface Season {
   number: number;
@@ -48,7 +70,7 @@ export interface CreateJobResponse {
   skipped?: number;
 }
 
-export type JobStatus = "queued" | "running" | "done" | "partial" | "failed" | "canceled";
+export type JobStatus = "queued" | "running" | "paused" | "done" | "partial" | "failed" | "canceled";
 export type ItemStatus = "queued" | "running" | "done" | "failed" | "canceled";
 
 export interface JobItem {
@@ -57,6 +79,8 @@ export interface JobItem {
   pct?: number;
   bytes?: number;
   totalBytes?: number;
+  /** Velocidade atual do download (bytes/s, média móvel), só enquanto `running`. */
+  speedBps?: number;
   attempts: number;
   error?: string;
   /** Caminho final no disco (preenchido quando `done`). */
@@ -78,6 +102,8 @@ export interface Job {
   year?: number;
   items: JobItem[];
   status: JobStatus;
+  /** Pausado pelo usuário: a fila pula o job até ele ser retomado. */
+  paused?: boolean;
   /** Aviso que não falha o job (ex.: refresh do Jellyfin). */
   warning?: string;
 }
@@ -94,6 +120,11 @@ export interface LibraryItem {
   seasons: LibrarySeason[];
   sizeBytes: number;
   updatedAt: string;
+  /**
+   * Capa sugerida pela fila: a do job mais recente com episódio concluído numa
+   * pasta com este tipo e nome. É só uma dica visual; ausente se não houver job.
+   */
+  imageUrl?: string;
 }
 
 export interface Disk {

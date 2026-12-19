@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeError, type BridgeEvent, type DownloadRequest, type GoAnime } from "../src/goanime/index.ts";
 import type { MediaType } from "@goanime-web/shared";
 import type { RefreshResult } from "../src/jellyfin/index.ts";
-import { JobManager, JobStore, type NewJob, type StoredJob } from "../src/jobs/index.ts";
+import { JobManager, JobStore, nextSpeed, type NewJob, type StoredJob } from "../src/jobs/index.ts";
 import { waitFor } from "./helpers.ts";
 
 const GB = 1024 ** 3;
@@ -17,6 +17,8 @@ class FakeGoAnime implements GoAnime {
   failures = new Map<string, number>();
   fatal = new Set<string>();
   hang = new Set<string>();
+  /** Atraso (ms) entre o abort e o fim do bridge, como um processo que demora a sair. */
+  abortDelayMs = 0;
 
   async search() {
     return [];
@@ -33,7 +35,9 @@ class FakeGoAnime implements GoAnime {
       onEvent({ type: "resolving" });
       writeFileSync(req.out, "parcial");
       if (this.hang.has(req.episode)) {
-        signal?.addEventListener("abort", () => reject(new BridgeError("cancelado", "canceled", 5)));
+        signal?.addEventListener("abort", () =>
+          setTimeout(() => reject(new BridgeError("cancelado", "canceled", 5)), this.abortDelayMs),
+        );
         return;
       }
       const left = this.failures.get(req.episode) ?? 0;
@@ -93,6 +97,154 @@ const anime = (episodes: string[], over: Partial<NewJob> = {}): NewJob => ({
 });
 
 describe("JobManager", () => {
+  it("pausar devolve o episódio atual à fila e retomar baixa de onde parou", async () => {
+    const { manager, goanime } = setup();
+    goanime.hang.add("2");
+    await manager.init();
+    const job = await manager.create(anime(["1", "2", "3"]));
+    await waitFor(() => goanime.count("2") === 1);
+
+    const paused = (await manager.pause(job.id))!;
+    await manager.whenIdle();
+    expect(paused.status).toBe("paused");
+    let j = manager.get(job.id)!;
+    expect(j.status).toBe("paused");
+    expect(j.items.map((i) => i.status)).toEqual(["done", "queued", "queued"]);
+    expect(goanime.count("3")).toBe(0);
+
+    // Outro job anda enquanto este está pausado.
+    const other = await manager.create(anime(["1"], { showName: "Outro" }));
+    await manager.whenIdle();
+    expect(manager.get(other.id)!.status).toBe("done");
+
+    goanime.hang.delete("2");
+    await manager.resume(job.id);
+    await manager.whenIdle();
+    j = manager.get(job.id)!;
+    expect(j.status).toBe("done");
+    expect(goanime.count("2")).toBe(2);
+  });
+
+  it("pausar e retomar antes de o bridge sair não cancela o episódio", async () => {
+    const { manager, goanime } = setup();
+    goanime.hang.add("1");
+    goanime.abortDelayMs = 30;
+    await manager.init();
+    const job = await manager.create(anime(["1", "2"]));
+    await waitFor(() => goanime.count("1") === 1);
+
+    await manager.pause(job.id);
+    goanime.hang.delete("1");
+    await manager.resume(job.id);
+    await manager.whenIdle();
+
+    const j = manager.get(job.id)!;
+    expect(j.items.map((i) => i.status)).toEqual(["done", "done"]);
+    expect(j.status).toBe("done");
+  });
+
+  it("cancelar um job pausado antes de o bridge sair não volta o episódio para a fila", async () => {
+    const { manager, goanime } = setup();
+    goanime.hang.add("1");
+    goanime.abortDelayMs = 30;
+    await manager.init();
+    const job = await manager.create(anime(["1", "2"]));
+    await waitFor(() => goanime.count("1") === 1);
+
+    await manager.pause(job.id);
+    await manager.cancel(job.id);
+    await manager.whenIdle();
+
+    expect(manager.get(job.id)!.items.map((i) => i.status)).toEqual(["canceled", "canceled"]);
+    expect(goanime.count("1")).toBe(1);
+  });
+
+  it("pausar depois de cancelar, antes de o bridge sair, não devolve o episódio à fila", async () => {
+    const { manager, goanime } = setup();
+    goanime.hang.add("1");
+    goanime.abortDelayMs = 30;
+    await manager.init();
+    const job = await manager.create(anime(["1", "2"]));
+    await waitFor(() => goanime.count("1") === 1);
+
+    await manager.cancel(job.id);
+    await manager.pause(job.id);
+    await manager.whenIdle();
+    goanime.hang.delete("1");
+    await manager.resume(job.id);
+    await manager.whenIdle();
+
+    expect(manager.get(job.id)!.items.map((i) => i.status)).toEqual(["canceled", "canceled"]);
+    expect(goanime.count("1")).toBe(1);
+  });
+
+  it("tentar de novo num job pausado não tira a pausa", async () => {
+    const { manager, goanime } = setup();
+    goanime.fatal.add("1");
+    goanime.hang.add("2");
+    await manager.init();
+    const job = await manager.create(anime(["1", "2", "3"]));
+    await waitFor(() => goanime.count("2") === 1);
+    await manager.pause(job.id);
+    await manager.whenIdle();
+
+    goanime.fatal.delete("1");
+    await manager.retry(job.id);
+    await manager.whenIdle();
+
+    const j = manager.get(job.id)!;
+    expect(j.status).toBe("paused");
+    expect(j.items.map((i) => i.status)).toEqual(["queued", "queued", "queued"]);
+    expect(goanime.count("1")).toBe(1);
+  });
+
+  it("cancelar um job pausado avisa o Jellyfin do que já foi baixado", async () => {
+    const { manager, goanime, refreshes } = setup();
+    goanime.hang.add("2");
+    await manager.init();
+    const job = await manager.create(anime(["1", "2"]));
+    await waitFor(() => goanime.count("2") === 1);
+    await manager.pause(job.id);
+    await manager.whenIdle();
+    expect(refreshes).toEqual([]);
+
+    await manager.cancel(job.id);
+    await manager.whenIdle();
+    expect(refreshes).toEqual(["anime"]);
+  });
+
+  it("job pausado continua pausado depois de reiniciar", async () => {
+    const now = new Date().toISOString();
+    const stored: StoredJob = {
+      id: "p1",
+      createdAt: now,
+      updatedAt: now,
+      title: { name: "Frieren", source: "Animefire.io", imageUrl: "" },
+      ref: "REF",
+      mediaType: "anime",
+      showName: "Frieren",
+      season: 1,
+      items: [{ episode: "1", status: "queued", attempts: 0 }],
+      status: "paused",
+      paused: true,
+    };
+    const { manager, goanime } = setup({ jobs: [stored] });
+    await manager.init();
+    await manager.whenIdle();
+    expect(goanime.count("1")).toBe(0);
+    expect(manager.get("p1")!.status).toBe("paused");
+  });
+
+  it("velocidade do episódio vem dos bytes por segundo entre eventos", () => {
+    expect(nextSpeed(undefined, { bytes: 0, at: 0 }, { bytes: 1000, at: 1000 })).toBe(1000);
+    // Média móvel: suaviza picos.
+    const s = nextSpeed(1000, { bytes: 1000, at: 1000 }, { bytes: 4000, at: 2000 });
+    expect(s).toBeGreaterThan(1000);
+    expect(s).toBeLessThan(3000);
+    // Sem tempo decorrido, mantém a anterior.
+    expect(nextSpeed(500, { bytes: 0, at: 10 }, { bytes: 10, at: 10 })).toBe(500);
+  });
+
   it("job de 3 episódios termina done, nos caminhos do Jellyfin, com 1 refresh", async () => {
     const { manager, roots, refreshes, storeFile } = setup();
     await manager.init();

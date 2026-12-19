@@ -6,6 +6,7 @@ import { BridgeGoAnime } from "./goanime/index.ts";
 import { refreshAfterDownload } from "./jellyfin/index.ts";
 import { JobManager, JobStore } from "./jobs/index.ts";
 import { diskSpace } from "./library/index.ts";
+import { MetaService } from "./meta/index.ts";
 import { defaultSettings, minFreeBytesOf, rootsOf, SettingsStore, type Settings } from "./settings/index.ts";
 
 const cfg = loadConfig();
@@ -34,6 +35,7 @@ const app = createApp({
   goanime,
   jobs,
   settings,
+  meta: new MetaService({ enabled: cfg.metadata }),
   // O disco que importa é o das bibliotecas (/media); TMP_DIR fica nele.
   disk: () => diskSpace(cfg.tmpDir),
 });
