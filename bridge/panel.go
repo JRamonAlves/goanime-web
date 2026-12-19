@@ -216,7 +216,9 @@ func fetch(ctx context.Context, rawURL, accept, userAgent string) ([]byte, error
 
 // imdbForMovie finds the IMDb id of a movie known by its TMDB id.
 func imdbForMovie(ctx context.Context, tmdb int) (string, error) {
-	q := fmt.Sprintf(`SELECT ?imdb WHERE { ?item wdt:P4947 "%d" ; wdt:P345 ?imdb } LIMIT 5`, tmdb)
+	// DISTINCT and the filter come before LIMIT, so two rows are enough to
+	// tell one IMDb id from several.
+	q := fmt.Sprintf(`SELECT DISTINCT ?imdb WHERE { ?item wdt:P4947 "%d" ; wdt:P345 ?imdb . FILTER(REGEX(STR(?imdb), "^tt[0-9]{7,10}$")) } LIMIT 2`, tmdb)
 	b, err := fetch(ctx, wikidataURL+"?format=json&query="+url.QueryEscape(q), "application/sparql-results+json", wikidataUA)
 	if err != nil {
 		return "", err
@@ -247,7 +249,7 @@ func imdbForMovie(ctx context.Context, tmdb int) (string, error) {
 	case 0:
 		return "", fail(exitNotFound, "movie (TMDB %d) has no IMDb id on Wikidata, which the video panel needs", tmdb)
 	default:
-		return "", fail(exitNotFound, "movie (TMDB %d) has %d IMDb ids on Wikidata (%s), so the video panel cannot pick one", tmdb, len(found), strings.Join(found, ", "))
+		return "", fail(exitNotFound, "movie (TMDB %d) has more than one IMDb id on Wikidata (%s), so the video panel cannot pick one", tmdb, strings.Join(found, ", "))
 	}
 }
 

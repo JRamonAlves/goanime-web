@@ -5,6 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -129,7 +132,16 @@ func fakeSites(t *testing.T, pages map[string]string, imdbByTMDB map[string]stri
 				continue
 			}
 			for _, imdb := range strings.Split(imdbs, ",") { // one row per linked item
-				bindings = append(bindings, `{"imdb":{"type":"literal","value":"`+imdb+`"}}`)
+				row := `{"imdb":{"type":"literal","value":"` + imdb + `"}}`
+				if strings.Contains(q, "SELECT DISTINCT") && slices.Contains(bindings, row) {
+					continue
+				}
+				bindings = append(bindings, row)
+			}
+		}
+		if m := regexp.MustCompile(`LIMIT (\d+)`).FindStringSubmatch(q); m != nil {
+			if n, _ := strconv.Atoi(m[1]); n < len(bindings) {
+				bindings = bindings[:n]
 			}
 		}
 		w.Header().Set("Content-Type", "application/sparql-results+json")
@@ -213,7 +225,7 @@ func TestPanelMovieWithoutIMDbID(t *testing.T) {
 func TestPanelMovieWithDistinctIMDbIDs(t *testing.T) {
 	site := fakeSites(t, map[string]string{
 		"/filme/ambiguo": `<iframe src="https://azullog.top/filme/4153"></iframe>`,
-	}, map[string]string{"4153": "tt0055548,tt0055549"})
+	}, map[string]string{"4153": "tt0055548,tt0055548,tt0055548,tt0055548,tt0055548,tt0055549"})
 	ref := encodeRef(&types.Anime{Name: "Ambíguo", URL: site + "/filme/ambiguo", Source: "TopCine"})
 	captureEvents(t)
 	if err := cmdSeasons([]string{"--ref", ref}); exitCode(err) != exitNotFound {
