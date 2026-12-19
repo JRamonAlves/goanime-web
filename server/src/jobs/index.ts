@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { Job, JobItem, JobStatus, MediaType } from "@goanime-web/shared";
 import { BridgeError, type BridgeEvent, type GoAnime } from "../goanime/index.ts";
 import type { RefreshResult } from "../jellyfin/index.ts";
-import { episodePath, moviePath, rootFor, type LibraryRoots } from "../library/index.ts";
+import { episodePath, moviePath, rootFor, safeName, type LibraryRoots } from "../library/index.ts";
 import type { JobStore, StoredJob } from "./store.ts";
 
 export { JobStore, type StoredJob } from "./store.ts";
@@ -70,15 +70,40 @@ function toPublic(job: StoredJob): Job {
   return structuredClone(pub);
 }
 
+/** Amostra de progresso: bytes baixados até o instante `at` (ms). */
+export interface SpeedSample {
+  bytes: number;
+  at: number;
+}
+
+/**
+ * Velocidade (bytes/s) entre duas amostras, em média móvel com a anterior para
+ * não pular a cada evento. Sem tempo decorrido, mantém a anterior.
+ */
+export function nextSpeed(prev: number | undefined, from: SpeedSample, to: SpeedSample): number | undefined {
+  const dt = (to.at - from.at) / 1000;
+  if (dt <= 0 || to.bytes < from.bytes) return prev;
+  const sample = (to.bytes - from.bytes) / dt;
+  return prev === undefined ? sample : prev * 0.7 + sample * 0.3;
+}
+
 const gb = (n: number) => (n / GB).toFixed(1).replace(".", ",");
 
 export class JobManager {
   private jobs: StoredJob[] = [];
-  private current?: { job: StoredJob; item: JobItem; abort: AbortController };
+  /**
+   * Download em curso. `requeue` diz o que fazer quando ele for interrompido:
+   * pausa devolve o episódio à fila, cancelar não. Fica no próprio download
+   * porque o bridge pode demorar a sair, e até lá o job já pode ter sido
+   * retomado ou cancelado.
+   */
+  private current?: { job: StoredJob; item: JobItem; abort: AbortController; requeue: boolean };
   /** Job que o worker está processando (fica "running" também na pausa entre episódios). */
   private activeJob?: StoredJob;
   private loop?: Promise<void>;
   private lastProgressSave = 0;
+  /** Última amostra de bytes de cada item em download (para a velocidade). */
+  private samples = new WeakMap<JobItem, SpeedSample>();
   /** Desligando: não começa itens novos e devolve o atual para a fila. */
   private stopping = false;
   private readonly retryDelays: number[];
@@ -126,6 +151,21 @@ export class JobManager {
     return j && toPublic(j);
   }
 
+  /**
+   * Capa de cada pasta da biblioteca, pelo job mais recente que gravou nela.
+   * Chave: `<tipo>/<pasta>` (a pasta do filme inclui o ano).
+   */
+  covers(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const job of this.jobs) {
+      if (!job.title.imageUrl) continue;
+      const name = safeName(job.showName);
+      const folder = job.mediaType === "movie" && job.year ? `${name} (${job.year})` : name;
+      out.set(`${job.mediaType}/${folder}`, job.title.imageUrl);
+    }
+    return out;
+  }
+
   /** Caminho final de um item; lança `NameError` se o nome for inválido. */
   destPath(job: Pick<NewJob, "mediaType" | "showName" | "season" | "year">, episode: string): string {
     const roots = this.deps.roots();
@@ -163,7 +203,8 @@ export class JobManager {
     const job = this.find(id);
     if (!job) return undefined;
     for (const item of job.items) if (item.status === "queued") item.status = "canceled";
-    if (this.current?.job === job) this.current.abort.abort();
+    job.paused = undefined;
+    this.interrupt(job, false);
     this.touch(job);
     await this.save();
     return toPublic(job);
@@ -179,10 +220,42 @@ export class JobManager {
       }
     }
     job.warning = undefined;
+    job.paused = undefined;
     this.touch(job);
     await this.save();
     this.kick();
     return toPublic(job);
+  }
+
+  /**
+   * Pausa: a fila pula o job. O episódio em download é interrompido (o bridge
+   * apaga o parcial) e volta para a fila; ao retomar, ele recomeça do zero.
+   */
+  async pause(id: string): Promise<Job | undefined> {
+    const job = this.find(id);
+    if (!job) return undefined;
+    if (!job.items.some((i) => i.status === "queued" || i.status === "running")) return toPublic(job);
+    job.paused = true;
+    this.interrupt(job, true);
+    this.touch(job);
+    await this.save();
+    return toPublic(job);
+  }
+
+  async resume(id: string): Promise<Job | undefined> {
+    const job = this.find(id);
+    if (!job) return undefined;
+    job.paused = undefined;
+    this.touch(job);
+    await this.save();
+    this.kick();
+    return toPublic(job);
+  }
+
+  private interrupt(job: StoredJob, requeue: boolean) {
+    if (this.current?.job !== job) return;
+    this.current.requeue = requeue;
+    this.current.abort.abort();
   }
 
   /** Remove do histórico (não apaga arquivos baixados). */
@@ -228,7 +301,10 @@ export class JobManager {
 
   private statusOf(job: StoredJob): JobStatus {
     const count = (s: JobItem["status"]) => job.items.filter((i) => i.status === s).length;
-    if (count("running") + count("queued") > 0) return this.activeJob === job ? "running" : "queued";
+    if (count("running") + count("queued") > 0) {
+      if (job.paused) return "paused";
+      return this.activeJob === job ? "running" : "queued";
+    }
     const done = count("done");
     if (done === job.items.length) return "done";
     if (done === 0) return count("failed") > 0 ? "failed" : "canceled";
@@ -237,6 +313,7 @@ export class JobManager {
 
   private nextItem(): { job: StoredJob; item: JobItem } | undefined {
     for (const job of this.jobs) {
+      if (job.paused) continue;
       const item = job.items.find((i) => i.status === "queued");
       if (item) return { job, item };
     }
@@ -267,7 +344,7 @@ export class JobManager {
       }
       if (!first) {
         await sleep(this.pauseMs);
-        if (this.stopping || next.item.status !== "queued" || !this.jobs.includes(next.job)) continue;
+        if (this.stopping || next.item.status !== "queued" || next.job.paused || !this.jobs.includes(next.job)) continue;
       }
       first = false;
       this.activeJob = next.job;
@@ -278,7 +355,8 @@ export class JobManager {
 
   private async processItem(job: StoredJob, item: JobItem) {
     const abort = new AbortController();
-    this.current = { job, item, abort };
+    const run = { job, item, abort, requeue: false };
+    this.current = run;
     item.status = "running";
     item.error = undefined;
     this.touch(job);
@@ -322,7 +400,7 @@ export class JobManager {
           return;
         } catch (err) {
           await rm(part, { force: true });
-          if (this.stopping) {
+          if (this.stopping || (abort.signal.aborted && run.requeue)) {
             Object.assign(item, { status: "queued", attempts: 0, pct: undefined, bytes: undefined, error: undefined });
             return;
           }
@@ -341,8 +419,8 @@ export class JobManager {
           item.pct = undefined;
           await this.save();
           await sleep(this.retryDelays[attempt - 1] ?? 30_000, abort.signal);
-          if (this.stopping) {
-            Object.assign(item, { status: "queued", attempts: 0, pct: undefined, error: undefined });
+          if (this.stopping || (abort.signal.aborted && run.requeue)) {
+            Object.assign(item, { status: "queued", attempts: 0, pct: undefined, bytes: undefined, error: undefined });
             return;
           }
           if (abort.signal.aborted) {
@@ -356,6 +434,8 @@ export class JobManager {
       Object.assign(item, { status: "failed", error: (err as Error).message });
     } finally {
       this.current = undefined;
+      item.speedBps = undefined;
+      this.samples.delete(item);
       this.touch(job);
       await this.save();
     }
@@ -366,6 +446,12 @@ export class JobManager {
     item.pct = ev.pct ?? item.pct;
     item.bytes = ev.bytes ?? item.bytes;
     item.totalBytes = ev.totalBytes || item.totalBytes;
+    if (ev.bytes !== undefined) {
+      const sample = { bytes: ev.bytes, at: Date.now() };
+      const prev = this.samples.get(item);
+      if (prev) item.speedBps = nextSpeed(item.speedBps, prev, sample);
+      this.samples.set(item, sample);
+    }
     if (Date.now() - this.lastProgressSave >= this.progressSaveMs) void this.save();
   }
 

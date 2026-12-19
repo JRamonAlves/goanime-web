@@ -15,7 +15,7 @@
   <a href="https://github.com/JRamonAlves/goanime-web/actions/workflows/docker.yml"><img src="https://github.com/JRamonAlves/goanime-web/actions/workflows/docker.yml/badge.svg" alt="CI"></a>
   <a href="https://hub.docker.com/r/jramonalves/goanime-web"><img src="https://img.shields.io/docker/pulls/jramonalves/goanime-web?logo=docker&logoColor=white&label=pulls" alt="Docker pulls"></a>
   <a href="https://hub.docker.com/r/jramonalves/goanime-web/tags"><img src="https://img.shields.io/docker/image-size/jramonalves/goanime-web/latest?logo=docker&logoColor=white&label=imagem" alt="Tamanho da imagem"></a>
-  <a href="https://github.com/alvarorichard/Goanime"><img src="https://img.shields.io/badge/GoAnime-v2.0.5-8b5cf6" alt="GoAnime v2.0.5"></a>
+  <a href="https://github.com/alvarorichard/Goanime"><img src="https://img.shields.io/badge/GoAnime-v2.0.5-eea444" alt="GoAnime v2.0.5"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licença-Apache%202.0-blue" alt="Licença Apache 2.0"></a>
 </p>
 
@@ -41,15 +41,15 @@
 <tr>
 <td align="center" width="33%">
 <h3>🔎 Busca em todas as fontes</h3>
-Procura em todas as fontes do GoAnime de uma vez, ou só nas PT-BR, ou só em filmes e séries. Filtra por texto, fonte, idioma e tipo.
+Procura em todas as fontes do GoAnime de uma vez, ou só nas PT-BR, ou só em filmes e séries. Filtra por texto, tipo, idioma, ano e fonte, e ordena por nota ou ano.
 </td>
 <td align="center" width="33%">
-<h3>🎙️ Dublado ou Legendado</h3>
-Escolha o áudio antes de baixar. Filmes do catálogo já vêm em Dublado por padrão.
+<h3>⭐ Nota, ano e sinopse</h3>
+Os animes ganham nota, ano, gêneros e sinopse do <a href="https://anilist.co">AniList</a>. Dublado ou Legendado se escolhe no painel do título.
 </td>
 <td align="center" width="33%">
 <h3>📦 Temporadas inteiras</h3>
-Baixe episódios marcados, um intervalo como <code>1-12, 15, 20-</code>, a temporada inteira ou o filme.
+Baixe episódios marcados, um intervalo como <code>1-12, 15, 20-</code> (ou clique e Shift+clique), a temporada inteira ou o filme.
 </td>
 </tr>
 <tr>
@@ -59,7 +59,7 @@ Grava <code>Nome/Season 01/Nome S01E01.mp4</code> e <code>Filme (Ano)/Filme (Ano
 </td>
 <td align="center">
 <h3>⏯️ Fila que aguenta reinício</h3>
-Um download por vez, 3 tentativas por episódio, cancelar e tentar de novo. Se o container parar, o episódio em curso volta para a fila.
+Um download por vez, agrupado por título, com velocidade e tempo restante. Pausar, retomar, cancelar e tentar de novo. Se o container parar, o episódio em curso volta para a fila.
 </td>
 <td align="center">
 <h3>🛡️ Nada pela metade</h3>
@@ -69,11 +69,11 @@ Baixa numa pasta temporária e só move para a biblioteca depois de passar no <c
 <tr>
 <td align="center">
 <h3>✅ Sabe o que já tem</h3>
-Episódios que já estão no disco aparecem marcados como <em>já baixado</em>, e a aba Biblioteca mostra temporadas, episódios e tamanho.
+Títulos que você já tem aparecem com <em>Na biblioteca</em> na busca, e os episódios no disco já vêm marcados. A aba Biblioteca mostra as capas, temporadas e tamanho.
 </td>
 <td align="center">
-<h3>📱 Funciona no celular</h3>
-Layout responsivo: dá para mandar baixar do sofá, pela LAN ou pelo Tailscale.
+<h3>📱 Celular, tema claro e escuro</h3>
+Abas embaixo no celular, tema claro ou escuro (ou o do sistema) e tudo usável pelo teclado. Dá para mandar baixar do sofá, pela LAN ou pelo Tailscale.
 </td>
 <td align="center">
 <h3>🐳 Uma imagem só</h3>
@@ -88,12 +88,12 @@ Front, API, bridge do GoAnime e FFmpeg numa imagem Docker. Um <code>docker compo
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/search.jpg" alt="Aba Buscar com resultados de várias fontes"><p align="center"><sub><b>Buscar</b>: resultados de todas as fontes, com filtros</sub></p></td>
-<td width="50%" valign="top"><img src="docs/screenshots/title.jpg" alt="Painel do título com destino, nome, temporada, áudio e episódios"><p align="center"><sub><b>Título</b>: destino, nome da pasta, temporada, áudio e episódios</sub></p></td>
+<td width="50%" valign="top"><img src="docs/screenshots/search.jpg" alt="Aba Buscar com capas, nota, ano e filtros por tipo, idioma, ano e fonte"><p align="center"><sub><b>Buscar</b>: capas com nota e ano, filtros ao lado</sub></p></td>
+<td width="50%" valign="top"><img src="docs/screenshots/title.jpg" alt="Painel do título com sinopse, destino, áudio e uma faixa de episódios marcada"><p align="center"><sub><b>Título</b>: sinopse, destino, áudio e faixa de episódios</sub></p></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/downloads.png" alt="Aba Downloads com fila, progresso e episódios concluídos"><p align="center"><sub><b>Downloads</b>: fila com progresso por episódio</sub></p></td>
-<td width="50%" valign="top"><img src="docs/screenshots/library.png" alt="Aba Biblioteca com o que já está nas pastas de mídia"><p align="center"><sub><b>Biblioteca</b>: o que já está nas pastas de mídia</sub></p></td>
+<td width="50%" valign="top"><img src="docs/screenshots/downloads.png" alt="Aba Downloads agrupada por título, com velocidade, tempo restante e botão de pausar"><p align="center"><sub><b>Downloads</b>: por título, com velocidade, tempo restante e pausa</sub></p></td>
+<td width="50%" valign="top"><img src="docs/screenshots/library.png" alt="Aba Biblioteca com capas e o detalhe de um título aberto ao lado"><p align="center"><sub><b>Biblioteca</b>: capas, busca e episódios de cada título</sub></p></td>
 </tr>
 </table>
 
@@ -183,6 +183,7 @@ No Jellyfin, a tela pede a URL e uma API key (Painel → Chaves de API), tem um 
 | `JELLYFIN_API_KEY` | vazio | sem ela o refresh é pulado e a integração começa desligada |
 | `BRIDGE_TIMEOUT_S` | `90` | limite de `search`/`seasons`/`episodes` |
 | `DOWNLOAD_IDLE_S` | `600` | download sem nenhum evento por esse tempo é morto e conta como falha |
+| `METADATA` | `on` | `off` desliga a busca de nota, ano e sinopse no AniList (`graphql.anilist.co`); sem ela, os cartões mostram só o que a fonte dá |
 | `GOANIME_BRIDGE` | `/usr/local/bin/goanime-bridge` | caminho do bridge |
 | `PUBLIC_DIR` | `/app/public` | front compilado |
 
@@ -205,13 +206,14 @@ flowchart LR
     end
 
     G -->|HTTP| SRC["Fontes do GoAnime"]
+    S -->|GraphQL| AL["AniList<br/>(nota, ano, sinopse)"]
     F -->|.mp4| M[("/media")]
 ```
 
 | Pasta | O que tem |
 |---|---|
 | [`web/`](web) | Front em Vite + React 19 + Tailwind v4 + TanStack Query, com as abas Buscar, Downloads, Biblioteca e Configurações |
-| [`server/`](server) | Backend em TypeScript (Hono): `goanime` (adaptador do bridge), `jobs` (fila), `library` (nomes, pastas, espaço livre), `jellyfin` (teste de conexão e refresh opcional), `settings` (configurações da interface sobre o ambiente) e `routes` (API). O build gera um arquivo só com esbuild |
+| [`server/`](server) | Backend em TypeScript (Hono): `goanime` (adaptador do bridge), `jobs` (fila), `library` (nomes, pastas, espaço livre), `jellyfin` (teste de conexão e refresh opcional), `settings` (configurações da interface sobre o ambiente), `meta` (nota, ano e sinopse do AniList, com cache e limite de pedidos) e `routes` (API). O build gera um arquivo só com esbuild |
 | [`bridge/`](bridge) | CLI Go sem estado em cima de `pkg/goanime`. Responde em JSON e manda o progresso em NDJSON; o backend só fala com o GoAnime por ele |
 | [`shared/`](shared) | Tipos da API usados pelo back e pelo front |
 | [`Dockerfile`](Dockerfile) | Imagem de 3 estágios: bridge Go → build Node → runtime com FFmpeg |
@@ -229,7 +231,9 @@ flowchart LR
 | `GET /api/titles/{id}/episodes?season=N&audio=Dublado` | `[{number, title, durationSec}]` |
 | `POST /api/jobs` | `{titleId, mediaType, showName, season, sourceSeason?, audio, episodes: [...] \| "all", year?}` → `201 {jobId}` |
 | `GET /api/jobs` | jobs com status e progresso |
+| `POST /api/jobs/{id}/pause` · `POST /api/jobs/{id}/resume` | pausar (o episódio em curso volta para a fila) e retomar |
 | `POST /api/jobs/{id}/cancel` · `POST /api/jobs/{id}/retry` · `DELETE /api/jobs/{id}` | cancelar, tentar de novo os que falharam, remover do histórico |
+| `POST /api/meta` | `{ids: [...]}` → `{id: {year, rating, synopsis, genres, episodes, status, format} \| null}`; ids ainda sem resposta ficam de fora |
 | `GET /api/library?type=anime\|series\|movie` | conteúdo das bibliotecas |
 | `GET /api/disk` | `{freeBytes, totalBytes, minFreeBytes}` |
 
@@ -322,6 +326,8 @@ O workflow [`docker.yml`](.github/workflows/docker.yml) roda lint, testes (Node 
 - **PlutoTV** e **Pomfy** não aparecem na busca: a API pública não lista episódios nem resolve stream delas, e o player delas não é o painel da StartFlix.
 - O **AnimesDigital** não aparece na busca: a biblioteca pública devolve a página do player do Blogger, e não o vídeo.
 - O **Goyabu** fica desligado no GoAnime (responde HTTP 403). Só aparece se você ligar com `GOANIME_ENABLED_SOURCES`.
+- Nota, ano e sinopse só existem para **anime**, e a sinopse vem em inglês. Título com nome só em português (ex.: *Frieren e a Jornada para o Além*) pode não ser achado no AniList. Filmes e séries do catálogo ficam sem esses dados.
+- O AniList aceita uns 30 pedidos por minuto. Numa busca grande, as notas chegam aos poucos, começando pelos resultados filtrados.
 - A imagem publicada é só `linux/amd64`.
 
 <br/>

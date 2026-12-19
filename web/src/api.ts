@@ -1,5 +1,5 @@
 // Cliente da API (seção 3.4) e hooks do TanStack Query.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CreateJobRequest,
   CreateJobResponse,
@@ -9,6 +9,7 @@ import type {
   JellyfinTestRequest,
   JellyfinTestResult,
   LibraryItem,
+  MetaResponse,
   Scope,
   Season,
   SettingsUpdate,
@@ -62,6 +63,30 @@ export function useSearch(q: string, scope: Scope) {
   });
 }
 
+/**
+ * Ano, nota e sinopse dos títulos (AniList, pelo servidor). Não bloqueia a busca.
+ * O AniList aceita poucos títulos por minuto: enquanto faltar algum na resposta,
+ * pede de novo a cada 20 s (no máximo 10 vezes). Os ids vão na ordem da tela.
+ */
+export function useMeta(ids: string[]) {
+  const key = ids.join(",");
+  return useQuery({
+    queryKey: ["meta", key],
+    queryFn: () => post<MetaResponse>("/api/meta", { ids }),
+    enabled: ids.length > 0,
+    // Mudar o filtro muda a ordem dos ids: mantém as notas na tela enquanto atualiza.
+    placeholderData: keepPreviousData,
+    staleTime: TITLE_STALE,
+    gcTime: TITLE_STALE,
+    retry: false,
+    refetchInterval: (q) => {
+      const data = q.state.data;
+      if (!data || q.state.dataUpdateCount > 10) return false;
+      return ids.some((id) => !(id in data)) ? 20_000 : false;
+    },
+  });
+}
+
 export function useSeasons(id: string) {
   return useQuery({
     queryKey: ["seasons", id],
@@ -109,10 +134,12 @@ export function useCreateJob() {
   });
 }
 
+export type JobAction = "cancel" | "retry" | "remove" | "pause" | "resume";
+
 export function useJobAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, action }: { id: string; action: "cancel" | "retry" | "remove" }): Promise<void> => {
+    mutationFn: async ({ id, action }: { id: string; action: JobAction }): Promise<void> => {
       if (action === "remove") await request<void>(`/api/jobs/${id}`, { method: "DELETE" });
       else await post<Job>(`/api/jobs/${id}/${action}`);
     },

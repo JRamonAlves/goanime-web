@@ -2,7 +2,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import type { JellyfinLibrary, MediaType, SettingsView } from "@goanime-web/shared";
 import { useSavedJellyfinLibraries, useSaveSettings, useSettings, useTestJellyfin } from "../api.ts";
 import { buildUpdate, formFromView, type SettingsForm } from "../lib/settings.ts";
-import { Button, Chip, cx, ErrorBox, inputClass, Spinner } from "../ui.tsx";
+import { Button, Chip, cx, ErrorBox, inputClass, Notice, Spinner } from "../ui.tsx";
 
 const TYPES: { value: MediaType; label: string }[] = [
   { value: "anime", label: "Anime" },
@@ -15,11 +15,14 @@ export function SettingsTab() {
   // Fica aqui: o editor é recriado depois de salvar.
   const [saved, setSaved] = useState(false);
   return (
-    <section className="mx-auto max-w-2xl space-y-4">
-      <div className="rounded-md border border-amber-900 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
-        Esta tela não tem senha: qualquer pessoa que abre o GoAnime Web pode mudar estas configurações. Deixe a porta
-        só na sua rede local ou atrás de um proxy com login.
-      </div>
+    <section aria-label="Configurações" className="mx-auto max-w-2xl space-y-6">
+      <Notice tone="warn">
+        <p className="font-semibold">Esta tela não tem senha</p>
+        <p className="mt-0.5 text-muted">
+          Qualquer pessoa que abre o GoAnime Web pode mudar estas configurações. Deixe a porta só na sua rede local ou
+          atrás de um proxy com login.
+        </p>
+      </Notice>
       {settings.isLoading && <Spinner />}
       <ErrorBox error={settings.error} />
       {/* A key recria o formulário com os valores salvos depois de cada gravação. */}
@@ -83,17 +86,17 @@ function SettingsEditor({
 
   return (
     <form
-      className="space-y-4"
+      className="space-y-6"
       onSubmit={(e) => {
         e.preventDefault();
         onSave();
       }}
     >
       <Card title="Jellyfin">
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-h-10 items-center gap-2.5 text-sm">
           <input
             type="checkbox"
-            className="accent-violet-500"
+            className="h-4.5 w-4.5 accent-[var(--c-accent)]"
             checked={form.enabled}
             onChange={(e) => set({ enabled: e.target.checked })}
           />
@@ -158,7 +161,7 @@ function SettingsEditor({
         </FieldGroup>
         {form.refreshMode === "library" && (
           <div className="space-y-2">
-            <p className="text-xs text-zinc-500">{librariesHint}</p>
+            <p className="text-[13px] text-muted">{librariesHint}</p>
             {TYPES.map((t) => (
               <LibrarySelect
                 key={t.value}
@@ -173,7 +176,7 @@ function SettingsEditor({
       </Card>
 
       <Card title="Pastas das bibliotecas">
-        <p className="text-xs text-zinc-500">
+        <p className="text-[13px] text-muted">
           Caminhos dentro do container, no mesmo disco da pasta temporária. Valem para os próximos episódios e para a aba
           Biblioteca; nada é movido.
         </p>
@@ -229,7 +232,7 @@ function SettingsEditor({
         </div>
       </Card>
 
-      <div className="sticky bottom-0 -mx-3 space-y-2 border-t border-zinc-800 bg-zinc-950/95 px-3 py-3 backdrop-blur">
+      <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] -mx-4 space-y-2 border-t border-line bg-bg/95 px-4 py-3 backdrop-blur-md sm:bottom-0">
         <ErrorBox error={built.ok ? save.error : built.error} />
         <div className="flex items-center gap-2">
           <Button type="submit" variant="primary" disabled={!dirty || !built.ok || save.isPending}>
@@ -246,7 +249,11 @@ function SettingsEditor({
           >
             Descartar
           </Button>
-          {justSaved && !dirty && <span className="text-sm text-emerald-300">Configurações salvas</span>}
+          {justSaved && !dirty && (
+            <span role="status" className="text-sm font-medium text-ok">
+              Configurações salvas
+            </span>
+          )}
         </div>
       </div>
     </form>
@@ -256,9 +263,9 @@ function SettingsEditor({
 function TestResult({ result }: { result: NonNullable<ReturnType<typeof useTestJellyfin>["data"]> }) {
   if (!result.ok) return <ErrorBox error={result.error} />;
   return (
-    <div className="rounded-md border border-emerald-900 bg-emerald-950/40 px-3 py-2 text-sm text-emerald-200">
+    <Notice>
       Conectado a {result.serverName} (Jellyfin {result.version}), {result.libraries.length} biblioteca(s).
-    </div>
+    </Notice>
   );
 }
 
@@ -277,7 +284,7 @@ function LibrarySelect({
   const known = !value || libraries?.some((l) => l.id === value);
   return (
     <label className="flex items-center gap-3 text-sm">
-      <span className="w-16 shrink-0 text-zinc-400">{label}</span>
+      <span className="w-16 shrink-0 text-muted">{label}</span>
       <select className={cx(inputClass, "min-w-0 flex-1")} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">Nenhuma (atualiza todas)</option>
         {!known && <option value={value}>Biblioteca salva ({value})</option>}
@@ -293,15 +300,18 @@ function LibrarySelect({
 }
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <fieldset className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-4">
-      <legend className="px-1 text-sm font-semibold text-zinc-200">{title}</legend>
+    <section aria-labelledby={id} className="space-y-4 rounded-2xl border border-line bg-surface p-5">
+      <h3 id={id} className="text-base font-semibold">
+        {title}
+      </h3>
       {children}
-    </fieldset>
+    </section>
   );
 }
 
-const labelClass = "block text-xs font-medium uppercase tracking-wide text-zinc-400";
+const labelClass = "block text-[13px] font-semibold";
 
 /**
  * Campo com rótulo e dica. O rótulo dá nome só ao controle (via `id`) e a dica
@@ -325,7 +335,7 @@ function Field({
       </label>
       {children({ id, "aria-describedby": hint ? hintId : undefined })}
       {hint && (
-        <p id={hintId} className="text-xs text-zinc-500">
+        <p id={hintId} className="text-[13px] text-muted">
           {hint}
         </p>
       )}

@@ -11,6 +11,7 @@ import type {
   JellyfinTestRequest,
   JellyfinTestResult,
   LibraryItem,
+  MetaResponse,
   Season,
   SettingsView,
   Title,
@@ -21,6 +22,7 @@ import type { JellyfinOptions } from "../src/jellyfin/index.ts";
 import { defaultSettings, minFreeBytesOf, rootsOf, SettingsStore } from "../src/settings/index.ts";
 import { BridgeGoAnime } from "../src/goanime/index.ts";
 import { JobManager, JobStore } from "../src/jobs/index.ts";
+import { MetaService } from "../src/meta/index.ts";
 import { fakeBridge, waitFor } from "./helpers.ts";
 
 const GB = 1024 ** 3;
@@ -73,7 +75,20 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
   });
   await jobs.init();
   const jellyfinTests: JellyfinOptions[] = [];
+  const metaSearches: string[] = [];
+  const meta = new MetaService({
+    fetch: (async (_u: unknown, init?: RequestInit) => {
+      const { variables } = JSON.parse(String(init?.body)) as { variables: Record<string, string> };
+      const data: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(variables)) {
+        metaSearches.push(v);
+        data[k.replace(/^[si]/, "m")] = { media: v.startsWith("Frieren") ? [{ seasonYear: 2023, averageScore: 91 }] : [] };
+      }
+      return Response.json({ data });
+    }) as typeof fetch,
+  });
   const app = createApp({
+    meta,
     bridge,
     publicDir,
     goanime,
@@ -100,7 +115,7 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
   const put = <T>(path: string, body: unknown) =>
     json<T>(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const search = async (q = "frieren") => (await json<Title[]>(`/api/search?q=${q}`)).body;
-  return { root, roots, app, jobs, json, post, put, search, refreshes, jellyfinTests };
+  return { root, roots, app, jobs, json, post, put, search, refreshes, jellyfinTests, metaSearches };
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -366,6 +381,45 @@ describe("jobs", () => {
     expect((await c.post("/api/jobs/naoexiste/cancel")).status).toBe(404);
     expect((await c.post("/api/jobs/naoexiste/retry")).status).toBe(404);
   });
+
+  it("pause e resume seguram e soltam o job", async () => {
+    const c = await setup({ env: { FAKE_BRIDGE_DELAY_MS: "2000" } });
+    const t = (await c.search())[0]!;
+    const { body } = await c.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "anime",
+      showName: "Frieren",
+      season: 1,
+      episodes: ["1"],
+    });
+    await waitFor(() => c.jobs.get(body.jobId)?.status === "running");
+    const paused = await c.post<Job>(`/api/jobs/${body.jobId}/pause`);
+    expect(paused.status).toBe(200);
+    expect(paused.body).toMatchObject({ status: "paused", paused: true });
+    await c.jobs.whenIdle();
+    expect(c.jobs.get(body.jobId)!.items[0]!.status).toBe("queued");
+    const resumed = await c.post<Job>(`/api/jobs/${body.jobId}/resume`);
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.status).not.toBe("paused");
+    await c.post(`/api/jobs/${body.jobId}/cancel`);
+    await c.jobs.whenIdle();
+    expect((await c.post("/api/jobs/naoexiste/pause")).status).toBe(404);
+    expect((await c.post("/api/jobs/naoexiste/resume")).status).toBe(404);
+  });
+});
+
+describe("POST /api/meta", () => {
+  it("devolve ano e nota dos animes; catálogo e ids desconhecidos ficam sem dados", async () => {
+    const list = await ctx.search();
+    const frieren = byName(list, "[PT-BR] Frieren e a Jornada para o Além");
+    const breaking = byName(list, "Breaking Bad");
+    const res = await ctx.post<MetaResponse>("/api/meta", { ids: [frieren.id, breaking.id, "naoexiste"] });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ [frieren.id]: { year: 2023, rating: 9.1 }, [breaking.id]: null });
+    // Filmes e séries não vão para o AniList.
+    expect(ctx.metaSearches).not.toContain("Breaking Bad");
+    expect((await ctx.post("/api/meta", { ids: "x" })).status).toBe(400);
+  });
 });
 
 describe("biblioteca e disco", () => {
@@ -386,6 +440,7 @@ describe("biblioteca e disco", () => {
         name: "Frieren",
         seasons: [{ number: 1, episodes: ["1", "2"] }],
         sizeBytes: 2 * 43834,
+        imageUrl: t.imageUrl,
       }),
     ]);
     expect((await ctx.json("/api/library?type=movie")).body).toEqual([]);
