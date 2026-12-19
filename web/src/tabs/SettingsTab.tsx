@@ -12,6 +12,8 @@ const TYPES: { value: MediaType; label: string }[] = [
 
 export function SettingsTab() {
   const settings = useSettings();
+  // Fica aqui: o editor é recriado depois de salvar.
+  const [saved, setSaved] = useState(false);
   return (
     <section className="mx-auto max-w-2xl space-y-4">
       <div className="rounded-md border border-amber-900 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
@@ -21,18 +23,29 @@ export function SettingsTab() {
       {settings.isLoading && <Spinner />}
       <ErrorBox error={settings.error} />
       {/* A key recria o formulário com os valores salvos depois de cada gravação. */}
-      {settings.data && <SettingsEditor key={JSON.stringify(settings.data)} view={settings.data} />}
+      {settings.data && (
+        <SettingsEditor key={JSON.stringify(settings.data)} view={settings.data} saved={saved} onSaved={setSaved} />
+      )}
     </section>
   );
 }
 
-function SettingsEditor({ view }: { view: SettingsView }) {
+function SettingsEditor({
+  view,
+  saved,
+  onSaved,
+}: {
+  view: SettingsView;
+  saved: boolean;
+  onSaved: (saved: boolean) => void;
+}) {
   const [form, setForm] = useState<SettingsForm>(() => formFromView(view));
-  const [saved, setSaved] = useState(false);
   const save = useSaveSettings();
   const test = useTestJellyfin();
   const set = (patch: Partial<SettingsForm>) => {
-    setSaved(false);
+    onSaved(false);
+    // O resultado do teste (e a lista de bibliotecas) é de outra URL ou chave.
+    if ("url" in patch || "apiKey" in patch || "removeKey" in patch) test.reset();
     setForm((f) => ({ ...f, ...patch }));
   };
 
@@ -44,9 +57,11 @@ function SettingsEditor({ view }: { view: SettingsView }) {
 
   const onSave = () => {
     if (!built.ok) return;
-    save.mutate(built.update, { onSuccess: () => setSaved(true) });
+    save.mutate(built.update, { onSuccess: () => onSaved(true) });
   };
-  const onTest = () => test.mutate({ url: form.url.trim(), apiKey: form.apiKey.trim() || undefined });
+  // Chave a remover: testa sem chave, e não com a salva.
+  const onTest = () =>
+    test.mutate({ url: form.url.trim(), apiKey: form.removeKey ? "" : form.apiKey.trim() || undefined });
 
   return (
     <form
@@ -190,6 +205,7 @@ function SettingsEditor({ view }: { view: SettingsView }) {
             onClick={() => {
               setForm(formFromView(view));
               save.reset();
+              test.reset();
             }}
           >
             Descartar

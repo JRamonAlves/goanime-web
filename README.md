@@ -210,7 +210,7 @@ flowchart LR
 
 | Pasta | O que tem |
 |---|---|
-| [`web/`](web) | Front em Vite + React 19 + Tailwind v4 + TanStack Query, com as abas Buscar, Downloads e Biblioteca |
+| [`web/`](web) | Front em Vite + React 19 + Tailwind v4 + TanStack Query, com as abas Buscar, Downloads, Biblioteca e Configurações |
 | [`server/`](server) | Backend em TypeScript (Hono): `goanime` (adaptador do bridge), `jobs` (fila), `library` (nomes, pastas, espaço livre), `jellyfin` (teste de conexão e refresh opcional), `settings` (configurações da interface sobre o ambiente) e `routes` (API). O build gera um arquivo só com esbuild |
 | [`bridge/`](bridge) | CLI Go sem estado em cima de `pkg/goanime`. Responde em JSON e manda o progresso em NDJSON; o backend só fala com o GoAnime por ele |
 | [`shared/`](shared) | Tipos da API usados pelo back e pelo front |

@@ -47,6 +47,7 @@ describe("SettingsStore", () => {
     });
     // Sem API key no ambiente, a integração começa desligada.
     expect((await open({ ...env, JELLYFIN_API_KEY: "" })).get().jellyfin.enabled).toBe(false);
+    expect((await open({ ...env, JELLYFIN_URL: " http://jellyfin:8096 " })).get().jellyfin.url).toBe("http://jellyfin:8096");
   });
 
   it("a view mascara a API key", async () => {
@@ -62,7 +63,7 @@ describe("SettingsStore", () => {
     expect(JSON.stringify(s.view())).not.toContain("0123456789abcdef");
     await s.update({ jellyfin: { apiKey: "abc" } });
     expect(s.view().jellyfin).toMatchObject({ apiKey: "••••", apiKeySet: true });
-    await s.update({ jellyfin: { apiKey: "" } });
+    await s.update({ jellyfin: { enabled: false, apiKey: "" } });
     expect(s.view().jellyfin).toMatchObject({ apiKey: "", apiKeySet: false });
   });
 
@@ -101,7 +102,7 @@ describe("SettingsStore", () => {
     expect(s.get().jellyfin).toMatchObject({ url: "http://outro:8096", apiKey: "nova" });
     // Mesma URL, ou sem chave salva: tudo bem.
     await s.update({ jellyfin: { url: "http://outro:8096" } });
-    await s.update({ jellyfin: { apiKey: "" } });
+    await s.update({ jellyfin: { enabled: false, apiKey: "" } });
     await s.update({ jellyfin: { url: "http://terceiro:8096" } });
   });
 
@@ -112,6 +113,7 @@ describe("SettingsStore", () => {
       [{ folders: { anime: "/m/series" } }, "As pastas de anime, séries e filmes precisam ser diferentes"],
       [{ jellyfin: { url: "jellyfin:8096", apiKey: "x" } }, "URL do Jellyfin inválida (ex.: http://jellyfin:8096)"],
       [{ jellyfin: { url: "", apiKey: "" } }, "Informe a URL do Jellyfin ou desative a integração"],
+      [{ jellyfin: { apiKey: "" } }, "Informe a API key do Jellyfin ou desative a integração"],
       [{ jellyfin: { refreshMode: "uma" } }, "Modo de refresh inválido"],
       [{ minFreeGb: -1 }, "Espaço livre mínimo inválido"],
       [{ bridgeTimeoutS: 1 }, "Tempo limite das fontes inválido (5 a 3600 s)"],

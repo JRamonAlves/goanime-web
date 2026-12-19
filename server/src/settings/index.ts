@@ -35,7 +35,7 @@ export function defaultSettings(cfg: Config): Settings {
   return {
     jellyfin: {
       enabled: cfg.jellyfinApiKey !== "",
-      url: cfg.jellyfinUrl,
+      url: cfg.jellyfinUrl.trim(),
       apiKey: cfg.jellyfinApiKey,
       refreshMode: "all",
       libraryIds: {},
@@ -73,6 +73,12 @@ const jellyfinUrl = z
   .max(500)
   .refine((v) => v === "" || (/^https?:\/\/[^/]/i.test(v) && URL.canParse(v)), "URL do Jellyfin inválida (ex.: http://jellyfin:8096)");
 
+/** Número entre `min` e `max`, com uma só mensagem para qualquer erro. */
+function range(min: number, max: number, integer: boolean, error: string) {
+  const n = z.number({ error }).min(min, error).max(max, error);
+  return integer ? n.int(error) : n;
+}
+
 const overridesSchema = z
   .object({
     jellyfin: z
@@ -89,17 +95,9 @@ const overridesSchema = z
       .partial()
       .strict(),
     folders: z.object({ anime: folder, series: folder, movie: folder }).partial().strict(),
-    minFreeGb: z.number({ error: "Espaço livre mínimo inválido" }).min(0, "Espaço livre mínimo inválido").max(100_000, "Espaço livre mínimo inválido"),
-    bridgeTimeoutS: z
-      .number({ error: "Tempo limite das fontes inválido (5 a 3600 s)" })
-      .int("Tempo limite das fontes inválido (5 a 3600 s)")
-      .min(5, "Tempo limite das fontes inválido (5 a 3600 s)")
-      .max(3600, "Tempo limite das fontes inválido (5 a 3600 s)"),
-    downloadIdleS: z
-      .number({ error: "Tempo sem progresso inválido (30 a 86400 s)" })
-      .int("Tempo sem progresso inválido (30 a 86400 s)")
-      .min(30, "Tempo sem progresso inválido (30 a 86400 s)")
-      .max(86_400, "Tempo sem progresso inválido (30 a 86400 s)"),
+    minFreeGb: range(0, 100_000, false, "Espaço livre mínimo inválido"),
+    bridgeTimeoutS: range(5, 3600, true, "Tempo limite das fontes inválido (5 a 3600 s)"),
+    downloadIdleS: range(30, 86_400, true, "Tempo sem progresso inválido (30 a 86400 s)"),
   })
   .partial()
   .strict();
@@ -197,6 +195,10 @@ export class SettingsStore {
     const next = merge(this.defaults, overrides) as Settings;
     if (next.jellyfin.enabled && next.jellyfin.url === "") {
       throw new SettingsError("Informe a URL do Jellyfin ou desative a integração");
+    }
+    if (next.jellyfin.enabled && next.jellyfin.apiKey === "") {
+      // Sem chave o refresh seria pulado em silêncio.
+      throw new SettingsError("Informe a API key do Jellyfin ou desative a integração");
     }
     if (new Set(Object.values(next.folders)).size !== 3) {
       throw new SettingsError("As pastas de anime, séries e filmes precisam ser diferentes");
