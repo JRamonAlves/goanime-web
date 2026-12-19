@@ -2,17 +2,30 @@
 import { createHash } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import type { CreateJobResponse, Disk, Episode, MediaType, Season, Title } from "@goanime-web/shared";
+import type {
+  CreateJobResponse,
+  Disk,
+  Episode,
+  JellyfinTestResult,
+  MediaType,
+  Season,
+  SettingsUpdate,
+  SettingsView,
+  Title,
+} from "@goanime-web/shared";
 import { BridgeError, type BridgeTitle, type GoAnime } from "../goanime/index.ts";
+import { testConnection, type JellyfinOptions } from "../jellyfin/index.ts";
 import type { JobManager } from "../jobs/index.ts";
-import { listLibrary, NameError, rootFor, type LibraryRoots } from "../library/index.ts";
+import { listLibrary, NameError, rootFor } from "../library/index.ts";
+import { minFreeBytesOf, rootsOf, SettingsError, type SettingsStore } from "../settings/index.ts";
 
 export interface ApiDeps {
   goanime: GoAnime;
   jobs: JobManager;
-  roots: LibraryRoots;
-  minFreeBytes: number;
+  settings: SettingsStore;
   disk: () => Promise<{ freeBytes: number; totalBytes: number }>;
+  /** Teste de conexão com o Jellyfin (padrão: `testConnection`). */
+  testJellyfin?: (opts: JellyfinOptions) => Promise<JellyfinTestResult>;
   /** Validade do cache `id → ref` (padrão 1 h). */
   titleTtlMs?: number;
   now?: () => number;
@@ -41,6 +54,10 @@ const createJobBody = z.object({
   episodes: z.union([z.literal("all"), z.array(episodeNumber).min(1).max(2000)]),
 });
 const libraryQuery = z.object({ type: z.enum(MEDIA_TYPES).optional() });
+const jellyfinTestBody = z.object({
+  url: z.string().trim().max(500),
+  apiKey: z.string().trim().max(200).optional(),
+});
 
 type CachedTitle = BridgeTitle & { expires: number };
 
@@ -214,17 +231,46 @@ export function apiRoutes(deps: ApiDeps) {
     const q = libraryQuery.safeParse(c.req.query());
     if (!q.success) return c.json({ error: "Tipo inválido (anime, series ou movie)" }, 400);
     const types: MediaType[] = q.data.type ? [q.data.type] : [...MEDIA_TYPES];
-    const lists = await Promise.all(types.map((t) => listLibrary(rootFor(deps.roots, t), t)));
+    const roots = rootsOf(deps.settings.get());
+    const lists = await Promise.all(types.map((t) => listLibrary(rootFor(roots, t), t)));
     return c.json(lists.flat());
   });
 
   api.get("/disk", async (c) => {
     try {
       const d = await deps.disk();
-      return c.json({ ...d, minFreeBytes: deps.minFreeBytes } satisfies Disk);
+      return c.json({ ...d, minFreeBytes: minFreeBytesOf(deps.settings.get()) } satisfies Disk);
     } catch (err) {
       return c.json({ error: `Não foi possível ler o espaço em disco: ${(err as Error).message}` }, 500);
     }
+  });
+
+  // Configurações. Sem login: quem acessa a interface muda tudo (veja o README).
+  api.get("/settings", (c) => c.json(deps.settings.view() satisfies SettingsView));
+
+  api.put("/settings", async (c) => {
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (body === undefined) return c.json({ error: "Corpo JSON inválido" }, 400);
+    try {
+      await deps.settings.update(body as SettingsUpdate); // o store valida
+      return c.json(deps.settings.view() satisfies SettingsView);
+    } catch (err) {
+      if (err instanceof SettingsError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  });
+
+  api.post("/settings/jellyfin/test", async (c) => {
+    const body = jellyfinTestBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return c.json({ error: "Informe a URL do Jellyfin" }, 400);
+    const { url, apiKey } = body.data;
+    const saved = deps.settings.get().jellyfin;
+    // A chave salva nunca vai para uma URL que não é a salva.
+    if (apiKey === undefined && url !== saved.url) {
+      return c.json({ ok: false, error: "Para testar outra URL, informe a API key" } satisfies JellyfinTestResult);
+    }
+    const result = await (deps.testJellyfin ?? testConnection)({ url, apiKey: apiKey ?? saved.apiKey });
+    return c.json(result satisfies JellyfinTestResult);
   });
 
   api.all("*", (c) => c.json({ error: "rota não encontrada" }, 404));

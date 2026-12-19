@@ -163,17 +163,24 @@ O download vai primeiro para `/media/.goanime-tmp/` e só entra na biblioteca qu
 
 ## 🔧 Configuração
 
-Tudo por variáveis de ambiente. No compose, adicione um bloco `environment:`; em dev, use o `.env` (veja [Desenvolvimento](#-desenvolvimento)).
+Por variáveis de ambiente. No compose, adicione um bloco `environment:`; em dev, use o `.env` (veja [Desenvolvimento](#-desenvolvimento)).
+
+A aba **Configurações** muda, sem reiniciar o container, a integração com o Jellyfin, as pastas das bibliotecas, `MIN_FREE_GB`, `BRIDGE_TIMEOUT_S` e `DOWNLOAD_IDLE_S`. O que você salva ali fica em `DATA_DIR/settings.json` e vale por cima das variáveis, que continuam sendo o padrão de tudo o que nunca foi salvo. Para voltar ao que está no ambiente, apague o arquivo e reinicie.
+
+No Jellyfin, a tela pede a URL e uma API key (Painel → Chaves de API), tem um botão **Testar conexão** (`GET /System/Info`) e deixa escolher o refresh depois do download: todas as bibliotecas (`POST /Library/Refresh`) ou só a do tipo baixado (`POST /Items/{id}/Refresh`), com uma biblioteca do Jellyfin para anime, uma para série e uma para filme. A API key salva nunca volta inteira para o navegador, e trocar a URL exige digitar a chave de novo.
+
+> [!WARNING]
+> A interface não tem login: quem abre o GoAnime Web pode mudar as configurações, inclusive para onde os downloads vão. Deixe a porta só na rede local (ou na Tailscale), ou ponha na frente um proxy reverso com autenticação.
 
 | Variável | Padrão | Para que serve |
 |---|---|---|
 | `PORT` | `8282` | porta HTTP |
-| `DATA_DIR` | `/data` | `jobs.json` (no container, `HOME=/data` guarda também o estado do GoAnime) |
+| `DATA_DIR` | `/data` | `jobs.json` e `settings.json` (no container, `HOME=/data` guarda também o estado do GoAnime) |
 | `LIB_ANIME` · `LIB_SERIES` · `LIB_MOVIE` | `/media/anime` · `/media/series` · `/media/movie` | destinos e aba Biblioteca |
 | `TMP_DIR` | `/media/.goanime-tmp` | parciais; precisa estar no mesmo disco das bibliotecas |
 | `MIN_FREE_GB` | `20` | espaço livre mínimo para começar um episódio |
 | `JELLYFIN_URL` | `http://jellyfin:8096` | opcional: servidor Jellyfin que recebe um refresh quando um download termina com algo novo |
-| `JELLYFIN_API_KEY` | vazio | sem ela o refresh é pulado |
+| `JELLYFIN_API_KEY` | vazio | sem ela o refresh é pulado e a integração começa desligada |
 | `BRIDGE_TIMEOUT_S` | `90` | limite de `search`/`seasons`/`episodes` |
 | `DOWNLOAD_IDLE_S` | `600` | download sem nenhum evento por esse tempo é morto e conta como falha |
 | `GOANIME_BRIDGE` | `/usr/local/bin/goanime-bridge` | caminho do bridge |
@@ -204,7 +211,7 @@ flowchart LR
 | Pasta | O que tem |
 |---|---|
 | [`web/`](web) | Front em Vite + React 19 + Tailwind v4 + TanStack Query, com as abas Buscar, Downloads e Biblioteca |
-| [`server/`](server) | Backend em TypeScript (Hono): `goanime` (adaptador do bridge), `jobs` (fila), `library` (nomes, pastas, espaço livre), `jellyfin` (refresh opcional) e `routes` (API). O build gera um arquivo só com esbuild |
+| [`server/`](server) | Backend em TypeScript (Hono): `goanime` (adaptador do bridge), `jobs` (fila), `library` (nomes, pastas, espaço livre), `jellyfin` (teste de conexão e refresh opcional), `settings` (configurações da interface sobre o ambiente) e `routes` (API). O build gera um arquivo só com esbuild |
 | [`bridge/`](bridge) | CLI Go sem estado em cima de `pkg/goanime`. Responde em JSON e manda o progresso em NDJSON; o backend só fala com o GoAnime por ele |
 | [`shared/`](shared) | Tipos da API usados pelo back e pelo front |
 | [`Dockerfile`](Dockerfile) | Imagem de 3 estágios: bridge Go → build Node → runtime com FFmpeg |

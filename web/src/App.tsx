@@ -6,10 +6,11 @@ import { formatBytes, isActive } from "./lib/logic.ts";
 import { DownloadsTab } from "./tabs/DownloadsTab.tsx";
 import { LibraryTab } from "./tabs/LibraryTab.tsx";
 import { SearchTab } from "./tabs/SearchTab.tsx";
+import { SettingsTab } from "./tabs/SettingsTab.tsx";
 import { TitlePanel } from "./tabs/TitlePanel.tsx";
 import { cx } from "./ui.tsx";
 
-type Tab = "search" | "downloads" | "library";
+type Tab = "search" | "downloads" | "library" | "settings";
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("search");
@@ -35,6 +36,7 @@ export default function App() {
     { value: "search", label: "Buscar" },
     { value: "downloads", label: "Downloads", badge: activeCount || undefined },
     { value: "library", label: "Biblioteca" },
+    { value: "settings", label: "Configurações" },
   ];
 
   return (
@@ -78,6 +80,9 @@ export default function App() {
         </div>
         <div hidden={tab !== "library"}>
           <LibraryTab />
+        </div>
+        <div hidden={tab !== "settings"}>
+          <SettingsTab />
         </div>
       </main>
 

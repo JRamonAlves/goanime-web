@@ -2,8 +2,23 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { CreateJobRequest, CreateJobResponse, Disk, Episode, Job, LibraryItem, Season, Title } from "@goanime-web/shared";
+import type {
+  CreateJobRequest,
+  CreateJobResponse,
+  Disk,
+  Episode,
+  Job,
+  JellyfinTestRequest,
+  JellyfinTestResult,
+  LibraryItem,
+  Season,
+  SettingsView,
+  Title,
+} from "@goanime-web/shared";
 import { createApp } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+import type { JellyfinOptions } from "../src/jellyfin/index.ts";
+import { defaultSettings, minFreeBytesOf, rootsOf, SettingsStore } from "../src/settings/index.ts";
 import { BridgeGoAnime } from "../src/goanime/index.ts";
 import { JobManager, JobStore } from "../src/jobs/index.ts";
 import { fakeBridge, waitFor } from "./helpers.ts";
@@ -26,13 +41,27 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
     log: quiet,
     env: { ...process.env, FAKE_BRIDGE_DELAY_MS: "5", ...opts.env },
   });
+  const settings = new SettingsStore(
+    join(root, "data", "settings.json"),
+    defaultSettings(
+      loadConfig({
+        LIB_ANIME: roots.libAnime,
+        LIB_SERIES: roots.libSeries,
+        LIB_MOVIE: roots.libMovie,
+        JELLYFIN_URL: "http://jellyfin:8096",
+        JELLYFIN_API_KEY: "0123456789abcdef",
+      }),
+    ),
+    quiet,
+  );
+  await settings.load();
   const refreshes: string[] = [];
   const jobs = new JobManager({
     goanime,
     store: new JobStore(join(root, "data", "jobs.json")),
-    roots,
+    roots: () => rootsOf(settings.get()),
     tmpDir: join(root, ".goanime-tmp"),
-    minFreeBytes: 20 * GB,
+    minFreeBytes: () => minFreeBytesOf(settings.get()),
     freeBytes: async () => 100 * GB,
     refresh: async () => {
       refreshes.push("x");
@@ -43,14 +72,18 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
     log: quiet,
   });
   await jobs.init();
+  const jellyfinTests: JellyfinOptions[] = [];
   const app = createApp({
     bridge,
     publicDir,
     goanime,
     jobs,
-    roots,
-    minFreeBytes: 20 * GB,
+    settings,
     disk: async () => ({ freeBytes: 100 * GB, totalBytes: 400 * GB }),
+    testJellyfin: async (o) => {
+      jellyfinTests.push(o);
+      return { ok: true, serverName: "casa", version: "10.10.7", libraries: [{ id: "a1", name: "Animes" }] };
+    },
     now: opts.now,
   });
   const json = async <T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> => {
@@ -64,8 +97,10 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+  const put = <T>(path: string, body: unknown) =>
+    json<T>(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const search = async (q = "frieren") => (await json<Title[]>(`/api/search?q=${q}`)).body;
-  return { root, roots, app, jobs, json, post, search, refreshes };
+  return { root, roots, app, jobs, json, post, put, search, refreshes, jellyfinTests };
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -363,5 +398,80 @@ describe("biblioteca e disco", () => {
       totalBytes: 400 * GB,
       minFreeBytes: 20 * GB,
     });
+  });
+});
+
+describe("configurações", () => {
+  it("GET /api/settings devolve as configurações com a API key mascarada", async () => {
+    const { status, body } = await ctx.json<SettingsView>("/api/settings");
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      jellyfin: {
+        enabled: true,
+        url: "http://jellyfin:8096",
+        apiKey: "••••cdef",
+        apiKeySet: true,
+        refreshMode: "all",
+        libraryIds: {},
+      },
+      folders: { anime: ctx.roots.libAnime, series: ctx.roots.libSeries, movie: ctx.roots.libMovie },
+      minFreeGb: 20,
+      bridgeTimeoutS: 90,
+      downloadIdleS: 600,
+    });
+  });
+
+  it("PUT /api/settings aplica na hora (disco, biblioteca) e grava em settings.json", async () => {
+    const anime = join(ctx.root, "outra-anime");
+    const res = await ctx.put<SettingsView>("/api/settings", {
+      folders: { anime },
+      minFreeGb: 50,
+      jellyfin: { refreshMode: "library", libraryIds: { anime: "a1" } },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ folders: { anime }, minFreeGb: 50, jellyfin: { refreshMode: "library", apiKey: "••••cdef" } });
+    expect((await ctx.json<Disk>("/api/disk")).body.minFreeBytes).toBe(50 * GB);
+    expect(existsSync(join(ctx.root, "data", "settings.json"))).toBe(true);
+
+    const t = (await ctx.search())[0]!;
+    const job = await ctx.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "anime",
+      showName: "Frieren",
+      season: 1,
+      episodes: ["1"],
+    });
+    // 100 GB livres continua acima do novo mínimo; o job vai para a pasta nova.
+    await waitFor(() => ctx.jobs.get(job.body.jobId)?.status === "done");
+    expect(ctx.jobs.get(job.body.jobId)!.items[0]!.path).toBe(join(anime, "Frieren", "Season 01", "Frieren S01E01.mp4"));
+    expect((await ctx.json<LibraryItem[]>("/api/library")).body.map((l) => l.name)).toEqual(["Frieren"]);
+  });
+
+  it("PUT inválido → 400 com a mensagem", async () => {
+    expect(await ctx.put("/api/settings", { folders: { anime: "relativa" } })).toEqual({
+      status: 400,
+      body: { error: "As pastas precisam ser caminhos absolutos (ex.: /media/anime)" },
+    });
+    expect(await ctx.put("/api/settings", { jellyfin: { url: "http://outro:8096" } })).toEqual({
+      status: 400,
+      body: { error: "Ao trocar a URL do Jellyfin, informe a API key de novo" },
+    });
+    expect((await ctx.app.request("/api/settings", { method: "PUT", body: "{" })).status).toBe(400);
+  });
+
+  it("testar conexão: com a chave digitada, ou com a salva só na URL salva", async () => {
+    const test = (body: JellyfinTestRequest) => ctx.post<JellyfinTestResult>("/api/settings/jellyfin/test", body);
+    expect((await test({ url: "http://novo:8096", apiKey: "digitada" })).body).toMatchObject({ ok: true, serverName: "casa" });
+    expect((await test({ url: "http://jellyfin:8096" })).body).toMatchObject({ ok: true });
+    expect(ctx.jellyfinTests.map((o) => [o.url, o.apiKey])).toEqual([
+      ["http://novo:8096", "digitada"],
+      ["http://jellyfin:8096", "0123456789abcdef"],
+    ]);
+    expect(await test({ url: "http://outro:8096" })).toEqual({
+      status: 200,
+      body: { ok: false, error: "Para testar outra URL, informe a API key" },
+    });
+    expect(ctx.jellyfinTests).toHaveLength(2);
+    expect((await ctx.post("/api/settings/jellyfin/test", { url: 1 })).status).toBe(400);
   });
 });

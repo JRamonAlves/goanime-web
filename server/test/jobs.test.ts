@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BridgeError, type BridgeEvent, type DownloadRequest, type GoAnime } from "../src/goanime/index.ts";
+import type { MediaType } from "@goanime-web/shared";
 import type { RefreshResult } from "../src/jellyfin/index.ts";
 import { JobManager, JobStore, type NewJob, type StoredJob } from "../src/jobs/index.ts";
 import { waitFor } from "./helpers.ts";
@@ -61,23 +62,25 @@ function setup(opts: { free?: number; refresh?: RefreshResult; jobs?: StoredJob[
     writeFileSync(storeFile, JSON.stringify(opts.jobs));
   }
   const goanime = new FakeGoAnime();
-  const refreshes: number[] = [];
+  const refreshes: MediaType[] = [];
+  /** Configurações atuais (a tela Configurações muda em tempo de execução). */
+  const live = { roots, minFreeBytes: 20 * GB };
   const manager = new JobManager({
     goanime,
     store: new JobStore(storeFile),
-    roots,
+    roots: () => live.roots,
     tmpDir,
-    minFreeBytes: 20 * GB,
+    minFreeBytes: () => live.minFreeBytes,
     freeBytes: async () => opts.free ?? 100 * GB,
-    refresh: async () => {
-      refreshes.push(Date.now());
+    refresh: async (type) => {
+      refreshes.push(type);
       return opts.refresh ?? { ok: true };
     },
     retryDelaysMs: [1, 1],
     pauseMs: 1,
     log: () => undefined,
   });
-  return { root, roots, tmpDir, storeFile, goanime, manager, refreshes };
+  return { root, roots, live, tmpDir, storeFile, goanime, manager, refreshes };
 }
 
 const anime = (episodes: string[], over: Partial<NewJob> = {}): NewJob => ({
@@ -259,9 +262,9 @@ describe("JobManager", () => {
     const again = new JobManager({
       goanime,
       store: new JobStore(storeFile),
-      roots,
+      roots: () => roots,
       tmpDir,
-      minFreeBytes: 0,
+      minFreeBytes: () => 0,
       freeBytes: async () => 100 * GB,
       refresh: async () => ({ ok: true }),
       pauseMs: 1,
@@ -302,6 +305,21 @@ describe("JobManager", () => {
     expect(manager.get(job.id)!.items[0]!.path).toBe(
       join(roots.libMovie, "Divertida Mente (2015)", "Divertida Mente (2015).mp4"),
     );
+  });
+
+  it("usa as pastas e o espaço mínimo atuais; o refresh recebe o tipo do job", async () => {
+    const { manager, root, live, refreshes } = setup({ free: 10 * GB });
+    await manager.init();
+    const first = await manager.create(anime(["1"]));
+    await manager.whenIdle();
+    expect(manager.get(first.id)!.items[0]!.error).toMatch(/^Pouco espaço em disco/);
+
+    live.minFreeBytes = 5 * GB;
+    live.roots = { ...live.roots, libMovie: join(root, "filmes") };
+    const movie = await manager.create(anime(["1"], { mediaType: "movie", showName: "Divertida Mente", season: 0 }));
+    await manager.whenIdle();
+    expect(manager.get(movie.id)!.items[0]!.path).toBe(join(root, "filmes", "Divertida Mente", "Divertida Mente.mp4"));
+    expect(refreshes).toEqual(["movie"]);
   });
 
   it("refresh do Jellyfin que falha vira aviso, sem falhar o job", async () => {
