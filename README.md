@@ -308,7 +308,7 @@ O workflow [`docker.yml`](.github/workflows/docker.yml) roda lint, testes (Node 
    $B download --ref <REF> --episode 1 --out /tmp/x.mp4.part </dev/null
    ffprobe -v error -show_entries format=duration:stream=codec_type /tmp/x.mp4.part
    ```
-   Confira pelo menos AnimeFire, AnimesFHD Dublado (`--season 1 --audio Dublado`) e um filme do StartFlix.
+   Confira pelo menos AnimeFire, AnimesFHD Dublado (`--season 1 --audio Dublado`), um filme do StartFlix e uma série do TopCine (que toca pelo painel da StartFlix).
 4. Se a API pública mudou, ajuste `bridge/` sem mudar o contrato do bridge. Assim o backend não muda.
 
 </details>
@@ -318,7 +318,10 @@ O workflow [`docker.yml`](.github/workflows/docker.yml) roda lint, testes (Node 
 ## 🧩 Limitações conhecidas
 
 - As versões dublada e legendada do **AnimesFHD** são lidas da API do próprio site ([`bridge/animesfhd.go`](bridge/animesfhd.go)), porque a listagem de versões do GoAnime é interna.
+- **TopCine** e **Pobreflix** não têm episódios nem stream na API pública do GoAnime. O bridge faz o mesmo que o GoAnime: lê o id TMDB na página do título e toca pelo painel da StartFlix (filmes pelo id IMDb, achado no Wikidata). Título que o painel não tem não baixa ([`bridge/panel.go`](bridge/panel.go)).
+- **PlutoTV** e **Pomfy** não aparecem na busca: a API pública não lista episódios nem resolve stream delas, e o player delas não é o painel da StartFlix.
 - O **AnimesDigital** não aparece na busca: a biblioteca pública devolve a página do player do Blogger, e não o vídeo.
+- O **Goyabu** fica desligado no GoAnime (responde HTTP 403). Só aparece se você ligar com `GOANIME_ENABLED_SOURCES`.
 - A imagem publicada é só `linux/amd64`.
 
 <br/>

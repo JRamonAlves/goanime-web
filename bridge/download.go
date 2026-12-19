@@ -136,6 +136,14 @@ func reportDownloadError(ctx context.Context, derr error) (int, event) {
 
 func download(ctx context.Context, a *types.Anime, epNum string, season int, audio, outPath string) error {
 	emit(event{Type: "resolving"})
+	a, done, err := playable(ctx, a)
+	if err != nil {
+		if ctx.Err() != nil {
+			return &dlError{canceled: true}
+		}
+		return err
+	}
+	defer done()
 	eps, err := listEpisodes(a, season, audio)
 	if err != nil {
 		return err
