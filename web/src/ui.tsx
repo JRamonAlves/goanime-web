@@ -367,7 +367,8 @@ export function useDialog(ref: RefObject<HTMLElement | null>, onClose: () => voi
       if (items.length === 0) return;
       const a = items[0]!;
       const z = items[items.length - 1]!;
-      if (e.shiftKey && document.activeElement === a) {
+      // O próprio diálogo (focado ao abrir) também é borda: Shift+Tab nele vai para o fim.
+      if (e.shiftKey && (document.activeElement === a || document.activeElement === el)) {
         e.preventDefault();
         z.focus();
       } else if (!e.shiftKey && document.activeElement === z) {

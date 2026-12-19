@@ -159,6 +159,60 @@ describe("JobManager", () => {
     expect(goanime.count("1")).toBe(1);
   });
 
+  it("pausar depois de cancelar, antes de o bridge sair, não devolve o episódio à fila", async () => {
+    const { manager, goanime } = setup();
+    goanime.hang.add("1");
+    goanime.abortDelayMs = 30;
+    await manager.init();
+    const job = await manager.create(anime(["1", "2"]));
+    await waitFor(() => goanime.count("1") === 1);
+
+    await manager.cancel(job.id);
+    await manager.pause(job.id);
+    await manager.whenIdle();
+    goanime.hang.delete("1");
+    await manager.resume(job.id);
+    await manager.whenIdle();
+
+    expect(manager.get(job.id)!.items.map((i) => i.status)).toEqual(["canceled", "canceled"]);
+    expect(goanime.count("1")).toBe(1);
+  });
+
+  it("tentar de novo num job pausado não tira a pausa", async () => {
+    const { manager, goanime } = setup();
+    goanime.fatal.add("1");
+    goanime.hang.add("2");
+    await manager.init();
+    const job = await manager.create(anime(["1", "2", "3"]));
+    await waitFor(() => goanime.count("2") === 1);
+    await manager.pause(job.id);
+    await manager.whenIdle();
+
+    goanime.fatal.delete("1");
+    await manager.retry(job.id);
+    await manager.whenIdle();
+
+    const j = manager.get(job.id)!;
+    expect(j.status).toBe("paused");
+    expect(j.items.map((i) => i.status)).toEqual(["queued", "queued", "queued"]);
+    expect(goanime.count("1")).toBe(1);
+  });
+
+  it("cancelar um job pausado avisa o Jellyfin do que já foi baixado", async () => {
+    const { manager, goanime, refreshes } = setup();
+    goanime.hang.add("2");
+    await manager.init();
+    const job = await manager.create(anime(["1", "2"]));
+    await waitFor(() => goanime.count("2") === 1);
+    await manager.pause(job.id);
+    await manager.whenIdle();
+    expect(refreshes).toEqual([]);
+
+    await manager.cancel(job.id);
+    await manager.whenIdle();
+    expect(refreshes).toEqual(["anime"]);
+  });
+
   it("job pausado continua pausado depois de reiniciar", async () => {
     const now = new Date().toISOString();
     const stored: StoredJob = {

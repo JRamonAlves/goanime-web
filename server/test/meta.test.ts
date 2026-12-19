@@ -126,6 +126,18 @@ describe("MetaService", () => {
     expect(b.get("b")?.year).toBe(2023);
   });
 
+  it("alias que voltou null (erro do GraphQL) fica sem resposta e não vai para o cache", async () => {
+    let calls = 0;
+    const fetch = (async () => {
+      calls++;
+      return Response.json({ data: { m0: null }, errors: [{ message: "Internal" }] });
+    }) as typeof globalThis.fetch;
+    const meta = new MetaService({ fetch, log: () => undefined });
+    expect((await meta.lookup([q("a", "Frieren")])).has("a")).toBe(false);
+    await meta.lookup([q("a", "Frieren")]);
+    expect(calls).toBe(2);
+  });
+
   it("usa o id do AniList quando a fonte informa", async () => {
     const { fetch, calls } = fakeAniList({ "154587": FRIEREN });
     const meta = new MetaService({ fetch });

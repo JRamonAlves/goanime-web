@@ -120,7 +120,10 @@ export interface LibraryItem {
   seasons: LibrarySeason[];
   sizeBytes: number;
   updatedAt: string;
-  /** Capa do último download desta pasta (vem da fonte; ausente se não houver job). */
+  /**
+   * Capa sugerida pela fila: a do job mais recente com episódio concluído numa
+   * pasta com este tipo e nome. É só uma dica visual; ausente se não houver job.
+   */
   imageUrl?: string;
 }
 

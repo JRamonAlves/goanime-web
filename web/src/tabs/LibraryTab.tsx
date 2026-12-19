@@ -28,7 +28,8 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
       .filter((l) => words.every((w) => fold(l.name).includes(w)))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
   }, [all, type, text]);
-  const selected = all.find((l) => keyOf(l) === selectedKey);
+  // Só vale o que ainda passa pelos filtros: trocar o tipo ou a busca não deixa um detalhe escondido na frente.
+  const selected = list.find((l) => keyOf(l) === selectedKey);
   const totalSize = all.reduce((n, l) => n + l.sizeBytes, 0);
 
   return (

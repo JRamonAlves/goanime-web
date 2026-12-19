@@ -158,7 +158,7 @@ export class JobManager {
   covers(): Map<string, string> {
     const out = new Map<string, string>();
     for (const job of this.jobs) {
-      if (!job.title.imageUrl) continue;
+      if (!job.title.imageUrl || !job.items.some((i) => i.status === "done")) continue;
       const name = safeName(job.showName);
       const folder = job.mediaType === "movie" && job.year ? `${name} (${job.year})` : name;
       out.set(`${job.mediaType}/${folder}`, job.title.imageUrl);
@@ -207,10 +207,12 @@ export class JobManager {
     this.interrupt(job, false);
     this.touch(job);
     await this.save();
+    // Job parado (pausado) não volta ao worker: o refresh do que já baixou sai daqui.
+    if (this.current?.job !== job) await this.finishIfDone(job);
     return toPublic(job);
   }
 
-  /** Recoloca na fila só os itens com falha (ou cancelados). */
+  /** Recoloca na fila só os itens com falha (ou cancelados). Job pausado continua pausado. */
   async retry(id: string): Promise<Job | undefined> {
     const job = this.find(id);
     if (!job) return undefined;
@@ -220,7 +222,6 @@ export class JobManager {
       }
     }
     job.warning = undefined;
-    job.paused = undefined;
     this.touch(job);
     await this.save();
     this.kick();
@@ -252,8 +253,13 @@ export class JobManager {
     return toPublic(job);
   }
 
+  /**
+   * Interrompe o download em curso do job. Cancelar vale por cima de uma pausa
+   * pendente; pausar não desfaz um cancelamento que o bridge ainda não concluiu.
+   */
   private interrupt(job: StoredJob, requeue: boolean) {
     if (this.current?.job !== job) return;
+    if (requeue && this.current.abort.signal.aborted && !this.current.requeue) return;
     this.current.requeue = requeue;
     this.current.abort.abort();
   }

@@ -163,6 +163,8 @@ export type JobFilter = "active" | "done" | "failed" | "all";
 export const isActive = (j: Job) => j.status === "queued" || j.status === "running";
 /** Ainda tem episódio por baixar, inclusive pausado. */
 export const isPending = (j: Job) => isActive(j) || j.status === "paused";
+/** A tela precisa atualizar: job andando ou episódio ainda saindo depois de uma pausa. */
+export const needsPolling = (j: Job) => isActive(j) || j.items.some((i) => i.status === "running");
 
 export function filterJobs(jobs: Job[], f: JobFilter): Job[] {
   switch (f) {
@@ -351,7 +353,11 @@ export function libraryMatch(title: Title, library: LibraryItem[] | undefined): 
   const name = fold(cleanTitle(title.name));
   if (!name) return undefined;
   const types: MediaType[] = title.kind === "anime" ? ["anime"] : ["series", "movie"];
-  return library.find((l) => types.includes(l.type) && fold(withoutYear(l.name)) === name);
+  const candidates = library.filter((l) => types.includes(l.type));
+  // Nome igual primeiro; sem o " (Ano)" da pasta de filme só depois.
+  return (
+    candidates.find((l) => fold(l.name) === name) ?? candidates.find((l) => fold(withoutYear(l.name)) === name)
+  );
 }
 
 // O TMDB serve várias larguras pelo mesmo caminho; "original" pesa megabytes

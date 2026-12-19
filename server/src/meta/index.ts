@@ -246,7 +246,10 @@ export class MetaService {
       }
       if (!res.ok || !body?.data) throw new Error(`HTTP ${res.status}`);
       batch.forEach((q, i) => {
-        const list = body.data![`m${i}`]?.media ?? [];
+        const page = body.data![`m${i}`];
+        // Alias null = erro do GraphQL nele: sem resposta, não "não achado".
+        if (!page) return result.set(cacheKey(q), undefined);
+        const list = page.media ?? [];
         const m = q.anilistId ? list[0] : pickMedia(list, searchName(q.name));
         result.set(cacheKey(q), m ? toMeta(m) : null);
       });

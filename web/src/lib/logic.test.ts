@@ -11,6 +11,7 @@ import {
   groupJobs,
   imageAt,
   libraryMatch,
+  needsPolling,
   markRange,
   spanBetween,
   titleAudios,
@@ -351,5 +352,24 @@ describe("formatRating", () => {
   it("mostra a nota com uma casa e vírgula", () => {
     expect(formatRating(9)).toBe("9,0");
     expect(formatRating(8.66)).toBe("8,7");
+  });
+});
+
+describe("libraryMatch com ano no nome", () => {
+  it("acha a pasta de anime cujo nome já termina com um ano", () => {
+    const lib: LibraryItem[] = [
+      { type: "anime", name: "Steins;Gate 0 (2018)", seasons: [], sizeBytes: 1, updatedAt: "" },
+    ];
+    expect(libraryMatch(t("Steins;Gate 0 (2018)", "A", "ptbr"), lib)?.name).toBe("Steins;Gate 0 (2018)");
+  });
+});
+
+describe("needsPolling", () => {
+  it("segue atualizando enquanto um episódio de job pausado ainda está rodando", () => {
+    const running = { status: "paused", items: [{ episode: "1", status: "running", attempts: 1 }] } as unknown as Job;
+    const parked = { status: "paused", items: [{ episode: "1", status: "queued", attempts: 0 }] } as unknown as Job;
+    expect(needsPolling(running)).toBe(true);
+    expect(needsPolling(parked)).toBe(false);
+    expect(needsPolling({ status: "queued", items: [] } as unknown as Job)).toBe(true);
   });
 });
