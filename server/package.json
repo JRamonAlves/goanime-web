@@ -10,8 +10,8 @@
   },
   "dependencies": {
     "@goanime-web/shared": "*",
-    "@hono/node-server": "^1.14.0",
-    "hono": "^4.7.0",
+    "@hono/node-server": "^2.0.0",
+    "hono": "^5.0.3",
     "zod": "^4.0.0"
   },
   "devDependencies": {
