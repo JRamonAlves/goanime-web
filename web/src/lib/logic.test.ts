@@ -3,6 +3,11 @@ import type { Job, LibraryItem, Title } from "@goanime-web/shared";
 import {
   availableYears,
   defaultMediaType,
+  deletedSummary,
+  emptiedFolders,
+  episodeKey,
+  episodeRefs,
+  toggleAll,
   describeError,
   etaSeconds,
   formatEta,
@@ -413,5 +418,49 @@ describe("nextMetaPoll", () => {
     for (let n = 2; n <= 7; n++) r = nextMetaPoll(r.poll, "a", ids, answered(10), n);
     expect(r.delay).toBe(false);
     expect(nextMetaPoll(r.poll, "b", ids, answered(10), 1).delay).toBe(20_000);
+  });
+});
+
+describe("exclusão na Biblioteca", () => {
+  it("episodeRefs desfaz episodeKey, inclusive especial", () => {
+    expect(episodeRefs([episodeKey(1, "12"), episodeKey(0, "1.5")])).toEqual([
+      { season: 1, episode: "12" },
+      { season: 0, episode: "1.5" },
+    ]);
+  });
+
+  it("toggleAll marca o que falta e desmarca quando já estava tudo marcado", () => {
+    const some = toggleAll(new Set(["1/1"]), ["1/1", "1/2"]);
+    expect([...some].sort()).toEqual(["1/1", "1/2"]);
+    expect([...toggleAll(new Set([...some, "2/1"]), ["1/1", "1/2"])]).toEqual(["2/1"]);
+    expect([...toggleAll(new Set(["2/1"]), [])]).toEqual(["2/1"]);
+  });
+
+  it("emptiedFolders: temporada sem episódio e título sem episódio", () => {
+    const item: LibraryItem = {
+      type: "anime",
+      name: "Frieren",
+      sizeBytes: 0,
+      updatedAt: "",
+      seasons: [
+        { number: 0, episodes: ["1.5"] },
+        { number: 1, episodes: ["1", "2"] },
+      ],
+    };
+    expect(emptiedFolders(item, ["1/1"])).toEqual({ title: false, seasons: [] });
+    expect(emptiedFolders(item, ["0/1.5", "1/1"])).toEqual({ title: false, seasons: [0] });
+    expect(emptiedFolders(item, ["0/1.5", "1/1", "1/2"])).toEqual({ title: true, seasons: [] });
+  });
+
+  it("deletedSummary", () => {
+    expect(deletedSummary("Frieren", { deletedFiles: 1, freedBytes: 512, removedTitle: false })).toBe(
+      "1 episódio apagado de Frieren · 512 B liberados",
+    );
+    expect(deletedSummary("Frieren", { deletedFiles: 3, freedBytes: 2048, removedTitle: false })).toBe(
+      "3 episódios apagados de Frieren · 2 KB liberados",
+    );
+    expect(deletedSummary("Frieren", { deletedFiles: 28, freedBytes: 2048, removedTitle: true })).toBe(
+      "Frieren saiu da biblioteca · 2 KB liberados",
+    );
   });
 });

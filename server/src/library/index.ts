@@ -1,7 +1,7 @@
-// Biblioteca do Jellyfin: caminhos, espaço livre e listagem (plano MIN-2, seção 4).
-import { readdir, stat, statfs } from "node:fs/promises";
-import { join } from "node:path";
-import type { LibraryItem, LibrarySeason, MediaType } from "@goanime-web/shared";
+// Biblioteca do Jellyfin: caminhos, espaço livre, listagem e exclusão (plano MIN-2, seção 4).
+import { lstat, readdir, rm, stat, statfs } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
+import type { LibraryEpisodeRef, LibraryItem, LibrarySeason, MediaType } from "@goanime-web/shared";
 import { pad, safeName } from "@goanime-web/shared/names";
 
 export { cleanTitle, safeName } from "@goanime-web/shared/names";
@@ -134,4 +134,127 @@ export async function listLibrary(root: string, type: MediaType): Promise<Librar
     });
   }
   return items.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+}
+
+/** Pedido de exclusão inválido (400) ou título/episódio que não está no disco (404). */
+export class LibraryError extends Error {
+  constructor(
+    readonly kind: "invalid" | "not-found",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface DeleteResult {
+  deletedFiles: number;
+  freedBytes: number;
+  /** Não sobrou vídeo: a pasta do título foi apagada inteira. */
+  removedTitle: boolean;
+}
+
+interface VideoFile {
+  path: string;
+  dir: string;
+  name: string;
+  size: number;
+  /** `"<temporada>/<episódio>"`, para série e anime com nome no padrão SxxEyy. */
+  key?: string;
+}
+
+const episodeKey = (season: number, episode: string) => `${season}/${episode}`;
+
+/** Vídeos de um título, nos mesmos dois níveis que `listLibrary` lê. */
+async function titleVideos(titleDir: string, type: MediaType): Promise<VideoFile[]> {
+  const out: VideoFile[] = [];
+  const add = async (dir: string, name: string) => {
+    const path = join(dir, name);
+    const acc: Acc = { size: 0, mtime: 0 };
+    await addFile(path, acc);
+    const ep = type === "movie" ? null : parseEpisodeFile(name);
+    out.push({ path, dir, name, size: acc.size, key: ep ? episodeKey(ep.season, ep.episode) : undefined });
+  };
+  for (const e of await entries(titleDir)) {
+    if (e.isFile() && VIDEO_EXT.test(e.name)) await add(titleDir, e.name);
+    else if (e.isDirectory() && type !== "movie") {
+      const dir = join(titleDir, e.name);
+      for (const f of await entries(dir)) if (f.isFile() && VIDEO_EXT.test(f.name)) await add(dir, f.name);
+    }
+  }
+  return out;
+}
+
+/** Pasta de um título da biblioteca. O nome vem do navegador: só uma pasta logo abaixo da raiz. */
+async function titleDirOf(root: string, name: string): Promise<string> {
+  if (!name || name !== basename(name) || name.startsWith(".") || name.includes("\\")) {
+    throw new LibraryError("invalid", "Nome de pasta inválido");
+  }
+  const dir = join(root, name);
+  // lstat: um link simbólico não aparece na biblioteca e não é seguido.
+  const s = await lstat(dir).catch(() => undefined);
+  if (!s?.isDirectory()) throw new LibraryError("not-found", `${name} não está na biblioteca`);
+  return dir;
+}
+
+/**
+ * Apaga do disco um título inteiro (`episodes` ausente) ou só alguns episódios.
+ * Junto do vídeo vão os arquivos com o mesmo nome (legenda, `.nfo` e miniatura
+ * do Jellyfin). Pasta de temporada sem vídeo some; título sem vídeo também,
+ * com tudo o que sobrou dentro.
+ */
+export async function deleteFromLibrary(
+  root: string,
+  type: MediaType,
+  name: string,
+  episodes?: LibraryEpisodeRef[],
+): Promise<DeleteResult> {
+  const titleDir = await titleDirOf(root, name);
+  const videos = await titleVideos(titleDir, type);
+  const removeTitle = async (): Promise<DeleteResult> => {
+    const freedBytes = await treeSize(titleDir);
+    await rm(titleDir, { recursive: true, force: true });
+    return { deletedFiles: videos.length, freedBytes, removedTitle: true };
+  };
+  if (!episodes) return removeTitle();
+  if (type === "movie") throw new LibraryError("invalid", "Filme não tem episódios: apague o título inteiro");
+
+  const wanted = new Set(episodes.map((e) => episodeKey(e.season, e.episode.replace(",", "."))));
+  const targets = videos.filter((v) => v.key && wanted.has(v.key));
+  if (targets.length === 0) throw new LibraryError("not-found", "Nenhum desses episódios está no disco");
+  if (targets.length === videos.length) return removeTitle();
+
+  const targetPaths = new Set(targets.map((v) => v.path));
+  const removed = new Set<string>();
+  let freedBytes = 0;
+  for (const v of targets) {
+    const stem = v.name.slice(0, -extname(v.name).length);
+    for (const e of await entries(v.dir)) {
+      const path = join(v.dir, e.name);
+      if (!e.isFile() || removed.has(path)) continue;
+      if (!e.name.startsWith(`${stem}.`) && !e.name.startsWith(`${stem}-`)) continue;
+      // Outro vídeo com o mesmo começo (`S01E01-S01E02.mp4`) só sai se foi escolhido.
+      if (VIDEO_EXT.test(e.name) && !targetPaths.has(path)) continue;
+      freedBytes += await treeSize(path);
+      await rm(path, { force: true });
+      removed.add(path);
+    }
+  }
+  const touched = new Set(targets.map((v) => v.dir));
+  touched.delete(titleDir);
+  for (const dir of touched) {
+    if (videos.some((v) => v.dir === dir && !targetPaths.has(v.path))) continue;
+    freedBytes += await treeSize(dir);
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { deletedFiles: targets.length, freedBytes, removedTitle: false };
+}
+
+/** Bytes de um arquivo ou de uma pasta inteira, sem seguir links simbólicos. */
+async function treeSize(path: string): Promise<number> {
+  const s = await lstat(path).catch(() => undefined);
+  if (!s) return 0;
+  if (!s.isDirectory()) return s.isFile() ? s.size : 0;
+  let n = 0;
+  for (const e of await readdir(path).catch(() => [])) n += await treeSize(join(path, e));
+  return n;
 }

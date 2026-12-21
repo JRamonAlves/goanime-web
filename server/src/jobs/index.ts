@@ -42,6 +42,9 @@ export interface NewJob {
 }
 
 export const MAX_ATTEMPTS = 3;
+
+/** A pasta está sendo apagada, ou tem download na fila e não pode ser apagada (409). */
+export class FolderBusyError extends Error {}
 const GB = 1024 ** 3;
 
 const exists = (p: string) =>
@@ -89,6 +92,12 @@ export function nextSpeed(prev: number | undefined, from: SpeedSample, to: Speed
 
 const gb = (n: number) => (n / GB).toFixed(1).replace(".", ",");
 
+/** Pasta do job na biblioteca, como `<tipo>/<pasta>` (a pasta do filme inclui o ano). */
+function folderKey(job: Pick<NewJob, "mediaType" | "showName" | "year">): string {
+  const name = safeName(job.showName);
+  return `${job.mediaType}/${job.mediaType === "movie" && job.year ? `${name} (${job.year})` : name}`;
+}
+
 export class JobManager {
   private jobs: StoredJob[] = [];
   /**
@@ -102,6 +111,8 @@ export class JobManager {
   private activeJob?: StoredJob;
   private loop?: Promise<void>;
   private lastProgressSave = 0;
+  /** Pastas `<tipo>/<pasta>` sendo apagadas da biblioteca agora. */
+  private readonly deleting = new Set<string>();
   /** Última amostra de bytes de cada item em download (para a velocidade). */
   private samples = new WeakMap<JobItem, SpeedSample>();
   /** Desligando: não começa itens novos e devolve o atual para a fila. */
@@ -159,11 +170,45 @@ export class JobManager {
     const out = new Map<string, string>();
     for (const job of this.jobs) {
       if (!job.title.imageUrl || !job.items.some((i) => i.status === "done")) continue;
-      const name = safeName(job.showName);
-      const folder = job.mediaType === "movie" && job.year ? `${name} (${job.year})` : name;
-      out.set(`${job.mediaType}/${folder}`, job.title.imageUrl);
+      out.set(folderKey(job), job.title.imageUrl);
     }
     return out;
+  }
+
+  /**
+   * Algum job ainda vai gravar na pasta `<tipo>/<pasta>`. Conta também o
+   * download em curso de um job já removido, até o worker largar o episódio.
+   */
+  writesTo(type: MediaType, folder: string): boolean {
+    const key = `${type}/${folder}`;
+    if (this.current && folderKey(this.current.job) === key) return true;
+    return this.jobs.some(
+      (j) => folderKey(j) === key && j.items.some((i) => i.status === "queued" || i.status === "running"),
+    );
+  }
+
+  /**
+   * Roda `fn` (a exclusão) com a pasta reservada: enquanto ela roda, nenhum
+   * job novo nem "tentar de novo" grava na mesma pasta. Lança
+   * `FolderBusyError` se já houver download na fila para ela.
+   */
+  async withFolderReserved<T>(type: MediaType, folder: string, fn: () => Promise<T>): Promise<T> {
+    const key = `${type}/${folder}`;
+    if (this.deleting.has(key) || this.writesTo(type, folder)) {
+      throw new FolderBusyError("Este título tem download na fila. Cancele ou remova o download antes de apagar.");
+    }
+    this.deleting.add(key);
+    try {
+      return await fn();
+    } finally {
+      this.deleting.delete(key);
+    }
+  }
+
+  private refuseIfDeleting(job: Pick<NewJob, "mediaType" | "showName" | "year">) {
+    if (this.deleting.has(folderKey(job))) {
+      throw new FolderBusyError("Este título está sendo apagado da biblioteca. Tente de novo daqui a pouco.");
+    }
   }
 
   /** Caminho final de um item; lança `NameError` se o nome for inválido. */
@@ -177,6 +222,7 @@ export class JobManager {
     const episodes = [...new Set(n.episodes)];
     if (episodes.length === 0) throw new RangeError("Nenhum episódio selecionado");
     for (const ep of episodes) this.destPath(n, ep); // valida nome e números antes de enfileirar
+    this.refuseIfDeleting(n);
     const now = new Date().toISOString();
     const job: StoredJob = {
       id: randomUUID().slice(0, 8),
@@ -216,6 +262,7 @@ export class JobManager {
   async retry(id: string): Promise<Job | undefined> {
     const job = this.find(id);
     if (!job) return undefined;
+    this.refuseIfDeleting(job);
     for (const item of job.items) {
       if (item.status === "failed" || item.status === "canceled") {
         Object.assign(item, { status: "queued", attempts: 0, error: undefined, pct: undefined, bytes: undefined });
@@ -394,8 +441,16 @@ export class JobManager {
             (ev) => this.onEvent(item, ev),
             abort.signal,
           );
-          await mkdir(dirname(dest), { recursive: true });
-          if (await exists(dest)) {
+          // Removido durante o download: não grava na biblioteca (pode estar sendo apagada).
+          const removed = () => !this.jobs.includes(job);
+          if (!removed()) await mkdir(dirname(dest), { recursive: true });
+          const existed = !removed() && (await exists(dest));
+          if (removed()) {
+            await rm(part, { force: true });
+            Object.assign(item, { status: "canceled", error: undefined });
+            return;
+          }
+          if (existed) {
             await rm(part, { force: true }); // nunca sobrescreve
             item.existed = true;
           } else {

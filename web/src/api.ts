@@ -4,6 +4,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import type {
   CreateJobRequest,
   CreateJobResponse,
+  DeleteLibraryRequest,
+  DeleteLibraryResponse,
   Disk,
   Episode,
   Job,
@@ -132,6 +134,18 @@ export function useJobs() {
 
 export function useLibrary() {
   return useQuery({ queryKey: ["library"], queryFn: () => request<LibraryItem[]>("/api/library") });
+}
+
+/** Apaga do disco um título ou alguns episódios. Não dá para desfazer. */
+export function useDeleteMedia() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: DeleteLibraryRequest) => post<DeleteLibraryResponse>("/api/library/delete", req),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["library"] });
+      void qc.invalidateQueries({ queryKey: ["disk"] });
+    },
+  });
 }
 
 export function useDisk() {
