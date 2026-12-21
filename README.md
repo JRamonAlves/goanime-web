@@ -15,7 +15,7 @@
   <a href="https://github.com/JRamonAlves/goanime-web/actions/workflows/docker.yml"><img src="https://github.com/JRamonAlves/goanime-web/actions/workflows/docker.yml/badge.svg" alt="CI"></a>
   <a href="https://hub.docker.com/r/jramonalves/goanime-web"><img src="https://img.shields.io/docker/pulls/jramonalves/goanime-web?logo=docker&logoColor=white&label=pulls" alt="Docker pulls"></a>
   <a href="https://hub.docker.com/r/jramonalves/goanime-web/tags"><img src="https://img.shields.io/docker/image-size/jramonalves/goanime-web/latest?logo=docker&logoColor=white&label=imagem" alt="Tamanho da imagem"></a>
-  <a href="https://github.com/alvarorichard/Goanime"><img src="https://img.shields.io/badge/GoAnime-v2.0.5-eea444" alt="GoAnime v2.0.5"></a>
+  <a href="https://github.com/alvarorichard/Goanime"><img src="https://img.shields.io/badge/GoAnime-v2.0.6-eea444" alt="GoAnime v2.0.6"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licença-Apache%202.0-blue" alt="Licença Apache 2.0"></a>
 </p>
 
