@@ -89,6 +89,12 @@ export function nextSpeed(prev: number | undefined, from: SpeedSample, to: Speed
 
 const gb = (n: number) => (n / GB).toFixed(1).replace(".", ",");
 
+/** Pasta do job na biblioteca, como `<tipo>/<pasta>` (a pasta do filme inclui o ano). */
+function folderKey(job: StoredJob): string {
+  const name = safeName(job.showName);
+  return `${job.mediaType}/${job.mediaType === "movie" && job.year ? `${name} (${job.year})` : name}`;
+}
+
 export class JobManager {
   private jobs: StoredJob[] = [];
   /**
@@ -159,11 +165,17 @@ export class JobManager {
     const out = new Map<string, string>();
     for (const job of this.jobs) {
       if (!job.title.imageUrl || !job.items.some((i) => i.status === "done")) continue;
-      const name = safeName(job.showName);
-      const folder = job.mediaType === "movie" && job.year ? `${name} (${job.year})` : name;
-      out.set(`${job.mediaType}/${folder}`, job.title.imageUrl);
+      out.set(folderKey(job), job.title.imageUrl);
     }
     return out;
+  }
+
+  /** Algum job ainda vai gravar (ou está gravando) na pasta `<tipo>/<pasta>`. */
+  writesTo(type: MediaType, folder: string): boolean {
+    const key = `${type}/${folder}`;
+    return this.jobs.some(
+      (j) => folderKey(j) === key && j.items.some((i) => i.status === "queued" || i.status === "running"),
+    );
   }
 
   /** Caminho final de um item; lança `NameError` se o nome for inválido. */

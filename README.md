@@ -69,7 +69,7 @@ Baixa numa pasta temporária e só move para a biblioteca depois de passar no <c
 <tr>
 <td align="center">
 <h3>✅ Sabe o que já tem</h3>
-Títulos que você já tem aparecem com <em>Na biblioteca</em> na busca, e os episódios no disco já vêm marcados. A aba Biblioteca mostra as capas, temporadas e tamanho.
+Títulos que você já tem aparecem com <em>Na biblioteca</em> na busca, e os episódios no disco já vêm marcados. A aba Biblioteca mostra as capas, temporadas e tamanho, e apaga do disco um título inteiro ou só os episódios que você marcar.
 </td>
 <td align="center">
 <h3>📱 Celular, tema claro e escuro</h3>
@@ -170,7 +170,7 @@ A aba **Configurações** muda, sem reiniciar o container, a integração com o 
 No Jellyfin, a tela pede a URL e uma API key (Painel → Chaves de API), tem um botão **Testar conexão** (`GET /System/Info`) e deixa escolher o refresh depois do download: todas as bibliotecas (`POST /Library/Refresh`) ou só a do tipo baixado (`POST /Items/{id}/Refresh`), com uma biblioteca do Jellyfin para anime, uma para série e uma para filme. A API key salva nunca volta inteira para o navegador, e trocar a URL exige digitar a chave de novo.
 
 > [!WARNING]
-> A interface não tem login: quem abre o GoAnime Web pode mudar as configurações, inclusive para onde os downloads vão. Deixe a porta só na rede local (ou na Tailscale), ou ponha na frente um proxy reverso com autenticação.
+> A interface não tem login: quem abre o GoAnime Web pode mudar as configurações, inclusive para onde os downloads vão, e apagar o que está na biblioteca. Deixe a porta só na rede local (ou na Tailscale), ou ponha na frente um proxy reverso com autenticação.
 
 | Variável | Padrão | Para que serve |
 |---|---|---|
@@ -235,6 +235,7 @@ flowchart LR
 | `POST /api/jobs/{id}/cancel` · `POST /api/jobs/{id}/retry` · `DELETE /api/jobs/{id}` | cancelar, tentar de novo os que falharam, remover do histórico |
 | `POST /api/meta` | `{ids: [...]}` → `{id: {year, rating, synopsis, genres, episodes, status, format} \| null}`; ids ainda sem resposta ficam de fora |
 | `GET /api/library?type=anime\|series\|movie` | conteúdo das bibliotecas |
+| `POST /api/library/delete` | `{type, name, episodes?: [{season, episode}]}` → `{deletedFiles, freedBytes, removedTitle, warning?}`; sem `episodes` apaga a pasta do título; `409` com download na fila para a mesma pasta |
 | `GET /api/disk` | `{freeBytes, totalBytes, minFreeBytes}` |
 
 Os erros vêm sempre em JSON: `{"error": "mensagem"}`.

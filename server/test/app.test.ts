@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type {
   CreateJobRequest,
   CreateJobResponse,
+  DeleteLibraryResponse,
   Disk,
   Episode,
   Job,
@@ -18,7 +19,7 @@ import type {
 } from "@goanime-web/shared";
 import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
-import type { JellyfinOptions } from "../src/jellyfin/index.ts";
+import type { JellyfinOptions, RefreshResult } from "../src/jellyfin/index.ts";
 import { defaultSettings, minFreeBytesOf, rootsOf, SettingsStore } from "../src/settings/index.ts";
 import { BridgeGoAnime } from "../src/goanime/index.ts";
 import { JobManager, JobStore } from "../src/jobs/index.ts";
@@ -28,7 +29,9 @@ import { fakeBridge, waitFor } from "./helpers.ts";
 const GB = 1024 ** 3;
 const quiet = () => undefined;
 
-async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () => number } = {}) {
+async function setup(
+  opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () => number; refresh?: RefreshResult } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "gaw-app-"));
   const publicDir = join(root, "public");
   const { mkdirSync } = await import("node:fs");
@@ -75,6 +78,7 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
   });
   await jobs.init();
   const jellyfinTests: JellyfinOptions[] = [];
+  const libraryRefreshes: string[] = [];
   const metaSearches: string[] = [];
   const meta = new MetaService({
     fetch: (async (_u: unknown, init?: RequestInit) => {
@@ -95,6 +99,10 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
     jobs,
     settings,
     disk: async () => ({ freeBytes: 100 * GB, totalBytes: 400 * GB }),
+    refresh: async (type) => {
+      libraryRefreshes.push(type);
+      return opts.refresh ?? { ok: true };
+    },
     testJellyfin: async (o) => {
       jellyfinTests.push(o);
       return { ok: true, serverName: "casa", version: "10.10.7", libraries: [{ id: "a1", name: "Animes" }] };
@@ -115,7 +123,7 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
   const put = <T>(path: string, body: unknown) =>
     json<T>(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const search = async (q = "frieren") => (await json<Title[]>(`/api/search?q=${q}`)).body;
-  return { root, roots, app, jobs, json, post, put, search, refreshes, jellyfinTests, metaSearches };
+  return { root, roots, app, jobs, json, post, put, search, refreshes, libraryRefreshes, jellyfinTests, metaSearches };
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -445,6 +453,68 @@ describe("biblioteca e disco", () => {
     ]);
     expect((await ctx.json("/api/library?type=movie")).body).toEqual([]);
     expect((await ctx.json("/api/library?type=x")).status).toBe(400);
+  });
+
+  const download = async (c: Ctx, episodes: string[]) => {
+    const t = (await c.search())[0]!;
+    const { body } = await c.post<{ jobId: string }>("/api/jobs", {
+      titleId: t.id,
+      mediaType: "anime",
+      showName: "Frieren",
+      season: 1,
+      episodes,
+    });
+    return body.jobId;
+  };
+
+  it("POST /api/library/delete apaga episódios e depois o título, e avisa o Jellyfin", async () => {
+    const id = await download(ctx, ["1", "2"]);
+    await waitFor(() => ctx.jobs.get(id)?.status === "done");
+    const one = await ctx.post<DeleteLibraryResponse>("/api/library/delete", {
+      type: "anime",
+      name: "Frieren",
+      episodes: [{ season: 1, episode: "2" }],
+    });
+    expect(one).toEqual({ status: 200, body: { deletedFiles: 1, freedBytes: 43834, removedTitle: false } });
+    expect((await ctx.json<LibraryItem[]>("/api/library")).body[0]!.seasons).toEqual([{ number: 1, episodes: ["1"] }]);
+
+    const all = await ctx.post<DeleteLibraryResponse>("/api/library/delete", { type: "anime", name: "Frieren" });
+    expect(all.body).toEqual({ deletedFiles: 1, freedBytes: 43834, removedTitle: true });
+    expect(existsSync(join(ctx.roots.libAnime, "Frieren"))).toBe(false);
+    expect((await ctx.json<LibraryItem[]>("/api/library")).body).toEqual([]);
+    expect(ctx.libraryRefreshes).toEqual(["anime", "anime"]);
+
+    expect((await ctx.post("/api/library/delete", { type: "anime", name: "Frieren" })).status).toBe(404);
+  });
+
+  it("POST /api/library/delete valida o pedido", async () => {
+    expect((await ctx.post("/api/library/delete", { type: "x", name: "Frieren" })).status).toBe(400);
+    expect((await ctx.post("/api/library/delete", { type: "anime", name: "../anime" })).status).toBe(400);
+    expect((await ctx.post("/api/library/delete", { type: "anime", name: "Frieren", episodes: [] })).status).toBe(400);
+    expect(
+      (await ctx.post("/api/library/delete", { type: "anime", name: "Frieren", episodes: [{ season: 1, episode: "um" }] }))
+        .status,
+    ).toBe(400);
+    expect(ctx.libraryRefreshes).toEqual([]);
+  });
+
+  it("POST /api/library/delete recusa título com download na fila", async () => {
+    const c = await setup({ env: { FAKE_BRIDGE_DELAY_MS: "2000" } });
+    const id = await download(c, ["1"]);
+    await waitFor(() => c.jobs.get(id)?.status === "running");
+    const res = await c.post<{ error: string }>("/api/library/delete", { type: "anime", name: "Frieren" });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/download na fila/);
+    await c.post(`/api/jobs/${id}/cancel`);
+    await c.jobs.whenIdle();
+  });
+
+  it("POST /api/library/delete: falha no refresh do Jellyfin vira aviso", async () => {
+    const c = await setup({ refresh: { ok: false, skipped: false, error: "refresh do Jellyfin falhou (HTTP 500)" } });
+    const id = await download(c, ["1"]);
+    await waitFor(() => c.jobs.get(id)?.status === "done");
+    const res = await c.post<DeleteLibraryResponse>("/api/library/delete", { type: "anime", name: "Frieren" });
+    expect(res.body).toMatchObject({ removedTitle: true, warning: "refresh do Jellyfin falhou (HTTP 500)" });
   });
 
   it("GET /api/disk", async () => {

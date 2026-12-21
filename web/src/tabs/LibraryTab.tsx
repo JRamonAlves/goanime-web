@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import type { LibraryItem, MediaType } from "@goanime-web/shared";
 import { pad } from "@goanime-web/shared/names";
-import { useLibrary } from "../api.ts";
-import { episodeNum, fold, formatBytes } from "../lib/logic.ts";
-import { Button, Chip, Cover, cx, Empty, ErrorBox, Icon, inputClass, Spinner } from "../ui.tsx";
+import { useDeleteMedia, useLibrary } from "../api.ts";
+import { deletedSummary, episodeKey, episodeNum, episodeRefs, fold, formatBytes, toggleAll } from "../lib/logic.ts";
+import { Button, Chip, ConfirmDialog, Cover, cx, Empty, ErrorBox, Icon, inputClass, Notice, Spinner } from "../ui.tsx";
 
 const TYPES: { value: MediaType | "all"; label: string }[] = [
   { value: "all", label: "Tudo" },
@@ -20,6 +20,7 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
   const [type, setType] = useState<MediaType | "all">("all");
   const [text, setText] = useState("");
   const [selectedKey, setSelectedKey] = useState<string>();
+  const [deleted, setDeleted] = useState<{ text: string; warning?: string }>();
   const all = useMemo(() => library.data ?? [], [library.data]);
   const list = useMemo(() => {
     const words = fold(text).split(/\s+/).filter(Boolean);
@@ -59,6 +60,20 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
           <Icon.Retry size={16} /> Atualizar
         </Button>
       </div>
+
+      {deleted && (
+        <Notice
+          tone={deleted.warning ? "warn" : "ok"}
+          action={
+            <Button variant="ghost" size="sm" onClick={() => setDeleted(undefined)} aria-label="Fechar aviso" className="w-8 px-0">
+              <Icon.Close size={16} />
+            </Button>
+          }
+        >
+          <p className="font-medium">{deleted.text}</p>
+          {deleted.warning && <p className="mt-0.5 text-muted">Os arquivos foram apagados, mas o Jellyfin não foi avisado: {deleted.warning}</p>}
+        </Notice>
+      )}
 
       {library.isSuccess && all.length > 0 && (
         <p className="text-sm text-muted">
@@ -116,14 +131,56 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
               );
             })}
           </ul>
-          {selected && <Detail item={selected} onClose={() => setSelectedKey(undefined)} />}
+          {selected && (
+            <Detail
+              key={keyOf(selected)}
+              item={selected}
+              onClose={() => setSelectedKey(undefined)}
+              onDeleted={(text, warning) => setDeleted({ text, warning })}
+            />
+          )}
         </div>
       )}
     </section>
   );
 }
 
-function Detail({ item, onClose }: { item: LibraryItem; onClose: () => void }) {
+function Detail({
+  item,
+  onClose,
+  onDeleted,
+}: {
+  item: LibraryItem;
+  onClose: () => void;
+  onDeleted: (text: string, warning?: string) => void;
+}) {
+  const del = useDeleteMedia();
+  const [marked, setMarked] = useState<Set<string>>(() => new Set());
+  const [confirm, setConfirm] = useState<"title" | "episodes">();
+  // Episódio que saiu do disco por fora (outra aba, Atualizar) sai da seleção.
+  const onDisk = useMemo(
+    () => new Set(item.seasons.flatMap((s) => s.episodes.map((e) => episodeKey(s.number, e)))),
+    [item.seasons],
+  );
+  const picked = [...marked].filter((k) => onDisk.has(k));
+  const count = episodeCount(item);
+
+  const openConfirm = (what: "title" | "episodes") => {
+    del.reset();
+    setConfirm(what);
+  };
+  const run = () =>
+    del.mutate(
+      { type: item.type, name: item.name, episodes: confirm === "episodes" ? episodeRefs(picked) : undefined },
+      {
+        onSuccess: (r) => {
+          setConfirm(undefined);
+          setMarked(new Set());
+          onDeleted(deletedSummary(item.name, r), r.warning);
+        },
+      },
+    );
+
   return (
     <aside
       aria-label={item.name}
@@ -147,7 +204,7 @@ function Detail({ item, onClose }: { item: LibraryItem; onClose: () => void }) {
           <h3 className="text-lg font-semibold leading-tight">{item.name}</h3>
           <p className="mt-1 text-[13px] text-muted">
             {TYPE_LABEL[item.type]}
-            {item.type !== "movie" && ` · ${episodeCount(item)} episódio(s)`}
+            {item.type !== "movie" && ` · ${count} episódio(s)`}
           </p>
           <p className="text-[13px] text-muted">
             {formatBytes(item.sizeBytes)} · atualizado em {new Date(item.updatedAt).toLocaleDateString("pt-BR")}
@@ -156,25 +213,125 @@ function Detail({ item, onClose }: { item: LibraryItem; onClose: () => void }) {
       </div>
       {item.seasons.length > 0 && (
         <div className="mt-5 space-y-4">
-          {item.seasons.map((s) => (
-            <div key={s.number}>
-              <p className="mb-1.5 text-[13px] font-semibold">
-                {s.number === 0 ? "Especiais" : `Temporada ${pad(s.number)}`}
-                <span className="font-normal text-muted"> · {s.episodes.length} ep.</span>
-              </p>
-              <div className="flex flex-wrap gap-1">
-                {[...s.episodes]
-                  .sort((a, b) => episodeNum(a) - episodeNum(b))
-                  .map((e) => (
-                    <span key={e} className="min-w-8 rounded-md bg-raised px-1.5 py-0.5 text-center text-xs font-medium tabular-nums">
-                      {e}
-                    </span>
-                  ))}
+          <p className="text-[13px] text-muted">Toque nos episódios para escolher quais apagar.</p>
+          {item.seasons.map((s) => {
+            const keys = s.episodes.map((e) => episodeKey(s.number, e));
+            const allMarked = keys.every((k) => marked.has(k));
+            const label = s.number === 0 ? "Especiais" : `Temporada ${pad(s.number)}`;
+            return (
+              <div key={s.number}>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <p className="text-[13px] font-semibold">
+                    {label}
+                    <span className="font-normal text-muted"> · {s.episodes.length} ep.</span>
+                  </p>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="-mr-2"
+                    onClick={() => setMarked((m) => toggleAll(m, keys))}
+                    aria-label={`${allMarked ? "Desmarcar" : "Marcar"} todos de ${label}`}
+                  >
+                    {allMarked ? "Desmarcar" : "Marcar todos"}
+                  </Button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {[...s.episodes]
+                    .sort((a, b) => episodeNum(a) - episodeNum(b))
+                    .map((e) => {
+                      const k = episodeKey(s.number, e);
+                      const on = marked.has(k);
+                      return (
+                        <button
+                          key={e}
+                          type="button"
+                          aria-pressed={on}
+                          aria-label={`Episódio ${e}, ${label}`}
+                          onClick={() => setMarked((m) => toggleAll(m, [k]))}
+                          className={cx(
+                            "min-h-8 min-w-9 rounded-md border px-1.5 text-center text-xs font-medium tabular-nums transition-colors",
+                            on ? "border-danger bg-danger-soft text-danger" : "border-transparent bg-raised hover:border-line-strong",
+                          )}
+                        >
+                          {e}
+                        </button>
+                      );
+                    })}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
+
+      {picked.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2">
+          <p className="mr-auto text-[13px] font-medium tabular-nums">
+            {picked.length === 1 ? "1 episódio marcado" : `${picked.length} episódios marcados`}
+          </p>
+          <Button variant="ghost" size="sm" onClick={() => setMarked(new Set())}>
+            Limpar
+          </Button>
+          <Button variant="danger" size="sm" onClick={() => openConfirm("episodes")}>
+            <Icon.Trash size={15} /> Apagar
+          </Button>
+        </div>
+      )}
+
+      <div className="mt-5 border-t border-line pt-4">
+        <Button variant="danger" size="sm" onClick={() => openConfirm("title")}>
+          <Icon.Trash size={15} /> {item.type === "movie" ? "Apagar filme do disco" : "Apagar título do disco"}
+        </Button>
+      </div>
+
+      {confirm && (
+        <ConfirmDialog
+          title={
+            confirm === "title"
+              ? `Apagar ${item.name}?`
+              : `Apagar ${picked.length === 1 ? "1 episódio" : `${picked.length} episódios`} de ${item.name}?`
+          }
+          confirmLabel="Apagar do disco"
+          busyLabel="Apagando…"
+          busy={del.isPending}
+          error={del.error}
+          onConfirm={run}
+          onClose={() => setConfirm(undefined)}
+        >
+          {confirm === "title" ? (
+            <p>
+              A pasta inteira sai do disco
+              {item.type !== "movie" && <>, com {count === 1 ? "1 episódio" : `${count} episódios`}</>} (
+              {formatBytes(item.sizeBytes)}).
+            </p>
+          ) : (
+            <>
+              <MarkedList item={item} keys={picked} />
+              <p>Legendas e arquivos do Jellyfin com o mesmo nome vão junto.</p>
+            </>
+          )}
+          <p>Não dá para desfazer.</p>
+        </ConfirmDialog>
+      )}
     </aside>
+  );
+}
+
+/** Episódios marcados, por temporada: "Temporada 01: 1, 2, 10". */
+function MarkedList({ item, keys }: { item: LibraryItem; keys: string[] }) {
+  const set = new Set(keys);
+  return (
+    <ul className="space-y-0.5 text-ink">
+      {item.seasons.map((s) => {
+        const eps = s.episodes.filter((e) => set.has(episodeKey(s.number, e))).sort((a, b) => episodeNum(a) - episodeNum(b));
+        if (eps.length === 0) return null;
+        return (
+          <li key={s.number}>
+            <span className="font-medium">{s.number === 0 ? "Especiais" : `Temporada ${pad(s.number)}`}:</span>{" "}
+            <span className="tabular-nums">{eps.join(", ")}</span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

@@ -2,6 +2,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -383,6 +384,70 @@ export function useDialog(ref: RefObject<HTMLElement | null>, onClose: () => voi
       opener?.focus?.();
     };
   }, [ref]);
+}
+
+/**
+ * Confirmação de algo que não dá para desfazer. O foco começa em "Voltar":
+ * Enter sem querer não apaga nada. Enquanto `busy`, não fecha.
+ */
+export function ConfirmDialog({
+  title,
+  children,
+  confirmLabel,
+  busyLabel,
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  children: ReactNode;
+  confirmLabel: string;
+  busyLabel: string;
+  busy: boolean;
+  error?: unknown;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const close = () => {
+    if (!busy) onClose();
+  };
+  useDialog(ref, close);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center">
+      <div className="absolute inset-0 bg-scrim" onClick={close} aria-hidden="true" />
+      <div
+        ref={ref}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-t`}
+        aria-describedby={`${id}-d`}
+        className="relative w-full max-w-md rounded-2xl border border-line bg-surface p-5 shadow-2xl"
+      >
+        <h2 id={`${id}-t`} className="text-[17px] font-semibold leading-snug">
+          {title}
+        </h2>
+        <div id={`${id}-d`} className="mt-2 space-y-2 text-sm text-muted">
+          {children}
+        </div>
+        {error ? (
+          <div className="mt-4">
+            <ErrorBox error={error} />
+          </div>
+        ) : null}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button onClick={close} disabled={busy}>
+            Voltar
+          </Button>
+          <Button variant="danger" onClick={onConfirm} disabled={busy}>
+            <Icon.Trash size={16} /> {busy ? busyLabel : confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export { cx };

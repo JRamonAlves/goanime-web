@@ -4,6 +4,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type {
   CreateJobResponse,
+  DeleteLibraryResponse,
   Disk,
   Episode,
   JellyfinTestResult,
@@ -15,10 +16,10 @@ import type {
   Title,
 } from "@goanime-web/shared";
 import { BridgeError, type BridgeTitle, type GoAnime } from "../goanime/index.ts";
-import { testConnection, type JellyfinOptions } from "../jellyfin/index.ts";
+import { testConnection, type JellyfinOptions, type RefreshResult } from "../jellyfin/index.ts";
 import type { JobManager } from "../jobs/index.ts";
 import type { MetaQuery, MetaService } from "../meta/index.ts";
-import { listLibrary, NameError, rootFor } from "../library/index.ts";
+import { deleteFromLibrary, LibraryError, listLibrary, NameError, rootFor } from "../library/index.ts";
 import { minFreeBytesOf, rootsOf, SettingsError, type SettingsStore } from "../settings/index.ts";
 
 export interface ApiDeps {
@@ -28,6 +29,8 @@ export interface ApiDeps {
   disk: () => Promise<{ freeBytes: number; totalBytes: number }>;
   /** Teste de conexão com o Jellyfin (padrão: `testConnection`). */
   testJellyfin?: (opts: JellyfinOptions) => Promise<JellyfinTestResult>;
+  /** Refresh do Jellyfin depois de apagar algo da biblioteca. Sem ele, não avisa. */
+  refresh?: (type: MediaType) => Promise<RefreshResult>;
   /** Metadados (AniList). Sem ele, `/api/meta` devolve tudo sem dados. */
   meta?: MetaService;
   /** Validade do cache `id → ref` (padrão 1 h). */
@@ -59,6 +62,15 @@ const createJobBody = z.object({
 });
 const metaBody = z.object({ ids: z.array(z.string().max(40)).max(200) });
 const libraryQuery = z.object({ type: z.enum(MEDIA_TYPES).optional() });
+const deleteLibraryBody = z.object({
+  type: z.enum(MEDIA_TYPES),
+  name: z.string().min(1, "Informe o título").max(300),
+  episodes: z
+    .array(z.object({ season: z.number().int().min(0).max(999), episode: episodeNumber }))
+    .min(1, "Escolha ao menos um episódio")
+    .max(5000)
+    .optional(),
+});
 const jellyfinTestBody = z.object({
   url: z.string().trim().max(500),
   apiKey: z.string().trim().max(200).optional(),
@@ -284,6 +296,26 @@ export function apiRoutes(deps: ApiDeps) {
         return imageUrl ? { ...item, imageUrl } : item;
       }),
     );
+  });
+
+  // Apaga do disco. Sem login, como o resto: quem acessa a interface apaga (veja o README).
+  api.post("/library/delete", async (c) => {
+    const body = deleteLibraryBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return c.json({ error: zodMessage(body.error) }, 400);
+    const { type, name, episodes } = body.data;
+    if (deps.jobs.writesTo(type, name)) {
+      return c.json({ error: "Este título tem download na fila. Cancele ou remova o download antes de apagar." }, 409);
+    }
+    let res: DeleteLibraryResponse;
+    try {
+      res = await deleteFromLibrary(rootFor(rootsOf(deps.settings.get()), type), type, name, episodes);
+    } catch (err) {
+      if (err instanceof LibraryError) return c.json({ error: err.message }, err.kind === "invalid" ? 400 : 404);
+      throw err;
+    }
+    const r = await deps.refresh?.(type);
+    if (r && !r.ok && !r.skipped) res.warning = r.error;
+    return c.json(res);
   });
 
   api.get("/disk", async (c) => {

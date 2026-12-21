@@ -1,5 +1,16 @@
 // Lógica pura da UI (filtros, intervalos, "já baixado"), testada no vitest.
-import type { Job, JobItem, LibraryItem, MediaType, Season, Title, TitleKind, TitleMeta } from "@goanime-web/shared";
+import type {
+  DeleteLibraryResponse,
+  Job,
+  JobItem,
+  LibraryEpisodeRef,
+  LibraryItem,
+  MediaType,
+  Season,
+  Title,
+  TitleKind,
+  TitleMeta,
+} from "@goanime-web/shared";
 import { cleanTitle, safeName } from "@goanime-web/shared/names";
 
 export type LangFilter = "all" | "ptbr" | "en";
@@ -400,4 +411,36 @@ export function nextMetaPoll(
   const idle = same && answered <= prev.answered ? prev.idle + 1 : 0;
   const poll = { key, updateCount, answered, idle };
   return { poll, delay: answered < ids.length && idle < META_MAX_IDLE ? META_POLL_MS : false };
+}
+
+// Exclusão na Biblioteca.
+
+/** Chave de um episódio no disco na seleção da Biblioteca. */
+export const episodeKey = (season: number, episode: string) => `${season}/${episode}`;
+
+/** Episódios selecionados, no formato do `POST /api/library/delete`. */
+export function episodeRefs(keys: Iterable<string>): LibraryEpisodeRef[] {
+  return [...keys].map((k) => {
+    const i = k.indexOf("/");
+    return { season: Number(k.slice(0, i)), episode: k.slice(i + 1) };
+  });
+}
+
+/** Marca todas as chaves; se já estavam todas marcadas, desmarca. */
+export function toggleAll(selected: ReadonlySet<string>, keys: string[]): Set<string> {
+  const next = new Set(selected);
+  const all = keys.length > 0 && keys.every((k) => next.has(k));
+  for (const k of keys) {
+    if (all) next.delete(k);
+    else next.add(k);
+  }
+  return next;
+}
+
+/** Frase do que foi apagado, para o aviso depois da exclusão. */
+export function deletedSummary(name: string, r: DeleteLibraryResponse): string {
+  const freed = `${formatBytes(r.freedBytes)} liberados`;
+  if (r.removedTitle) return `${name} saiu da biblioteca · ${freed}`;
+  const what = r.deletedFiles === 1 ? "1 episódio apagado" : `${r.deletedFiles} episódios apagados`;
+  return `${what} de ${name} · ${freed}`;
 }

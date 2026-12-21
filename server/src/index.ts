@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { MediaType } from "@goanime-web/shared";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
@@ -18,6 +19,7 @@ const timeouts = (s: Settings) => ({ timeoutMs: s.bridgeTimeoutS * 1000, idleMs:
 const goanime = new BridgeGoAnime({ bridge: cfg.bridge, ...timeouts(settings.get()) });
 settings.onChange((s) => goanime.configure(timeouts(s)));
 
+const refresh = (type: MediaType) => refreshAfterDownload(settings.get().jellyfin, type);
 const jobs = new JobManager({
   goanime,
   store: new JobStore(join(cfg.dataDir, "jobs.json")),
@@ -25,7 +27,7 @@ const jobs = new JobManager({
   tmpDir: cfg.tmpDir,
   minFreeBytes: () => minFreeBytesOf(settings.get()),
   freeBytes: async (p) => (await diskSpace(p)).freeBytes,
-  refresh: (type) => refreshAfterDownload(settings.get().jellyfin, type),
+  refresh,
 });
 await jobs.init();
 
@@ -35,6 +37,7 @@ const app = createApp({
   goanime,
   jobs,
   settings,
+  refresh,
   meta: new MetaService({ enabled: cfg.metadata }),
   // O disco que importa é o das bibliotecas (/media); TMP_DIR fica nele.
   disk: () => diskSpace(cfg.tmpDir),
