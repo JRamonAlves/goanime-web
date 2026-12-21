@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import type { LibraryEpisodeRef, LibraryItem, MediaType } from "@goanime-web/shared";
+import type { LibraryEpisodeRef, LibraryItem, LibraryMeta, MediaType } from "@goanime-web/shared";
 import { pad } from "@goanime-web/shared/names";
-import { useDeleteMedia, useLibrary } from "../api.ts";
+import { useDeleteMedia, useLibrary, useLibraryMeta } from "../api.ts";
 import {
   deletedSummary,
   emptiedFolders,
@@ -10,9 +10,10 @@ import {
   episodeRefs,
   fold,
   formatBytes,
+  formatRating,
   toggleAll,
 } from "../lib/logic.ts";
-import { Button, Chip, ConfirmDialog, Cover, cx, Empty, ErrorBox, Icon, inputClass, Notice, Spinner } from "../ui.tsx";
+import { Button, Chip, ConfirmDialog, Cover, cx, Empty, ErrorBox, Icon, inputClass, Notice, Spinner, Tag } from "../ui.tsx";
 
 const TYPES: { value: MediaType | "all"; label: string }[] = [
   { value: "all", label: "Tudo" },
@@ -23,6 +24,11 @@ const TYPES: { value: MediaType | "all"; label: string }[] = [
 const TYPE_LABEL: Record<MediaType, string> = { anime: "Anime", series: "Série", movie: "Filme" };
 const keyOf = (l: LibraryItem) => `${l.type}/${l.name}`;
 const episodeCount = (l: LibraryItem) => l.seasons.reduce((n, s) => n + s.episodes.length, 0);
+/** A capa do download (a que foi escolhida na busca) vence a do Jellyfin ou do AniList. */
+const coverOf = (l: LibraryItem, meta?: LibraryMeta) => l.imageUrl ?? meta?.imageUrl;
+/** O ano já está no nome da pasta de filme (`Nome (2018)`): não repete. */
+const yearLabel = (l: LibraryItem, meta?: LibraryMeta) =>
+  meta?.year && !l.name.includes(`(${meta.year})`) ? meta.year : undefined;
 
 export function LibraryTab({ onSearch }: { onSearch: () => void }) {
   const library = useLibrary();
@@ -47,6 +53,9 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
   }, [all, type, text]);
   // Só vale o que ainda passa pelos filtros: trocar o tipo ou a busca não deixa um detalhe escondido na frente.
   const selected = list.find((l) => keyOf(l) === selectedKey);
+  // Na ordem da tela: o AniList responde aos poucos, e o que está visível vem primeiro.
+  const keys = useMemo(() => list.map(keyOf), [list]);
+  const metaMap = useLibraryMeta(keys).data ?? {};
   const totalSize = all.reduce((n, l) => n + l.sizeBytes, 0);
 
   return (
@@ -121,6 +130,13 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
             {list.map((l) => {
               const k = keyOf(l);
               const isSel = k === selectedKey;
+              const meta = metaMap[k] ?? undefined;
+              const facts = [
+                TYPE_LABEL[l.type],
+                yearLabel(l, meta),
+                l.type !== "movie" ? `${episodeCount(l)} ep.` : undefined,
+                formatBytes(l.sizeBytes),
+              ].filter(Boolean);
               return (
                 <li key={k}>
                   <button
@@ -129,19 +145,25 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
                     aria-pressed={isSel}
                     className="group block w-full text-left"
                   >
-                    <Cover
-                      src={l.imageUrl}
-                      label={l.name}
-                      className={cx(
-                        "aspect-[2/3] rounded-xl ring-1 ring-line transition group-hover:ring-2 group-hover:ring-accent",
-                        isSel && "ring-2 ring-accent",
+                    <div className="relative">
+                      <Cover
+                        src={coverOf(l, meta)}
+                        label={l.name}
+                        className={cx(
+                          "aspect-[2/3] rounded-xl ring-1 ring-line transition group-hover:ring-2 group-hover:ring-accent",
+                          isSel && "ring-2 ring-accent",
+                        )}
+                      />
+                      {meta?.rating !== undefined && (
+                        <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-1.5 py-0.5 text-xs font-semibold text-white tabular-nums">
+                          <span aria-hidden="true">★ </span>
+                          <span className="sr-only">Nota </span>
+                          {formatRating(meta.rating)}
+                        </span>
                       )}
-                    />
+                    </div>
                     <p className="mt-2.5 line-clamp-2 text-[15px] font-semibold leading-snug">{l.name}</p>
-                    <p className="mt-0.5 text-[13px] text-muted">
-                      {TYPE_LABEL[l.type]}
-                      {l.type !== "movie" && ` · ${episodeCount(l)} ep.`} · {formatBytes(l.sizeBytes)}
-                    </p>
+                    <p className="mt-0.5 text-[13px] text-muted">{facts.join(" · ")}</p>
                   </button>
                 </li>
               );
@@ -151,6 +173,7 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
             <Detail
               key={keyOf(selected)}
               item={selected}
+              meta={metaMap[keyOf(selected)] ?? undefined}
               onClose={() => setSelectedKey(undefined)}
               deleting={del.isPending}
               deleteError={del.error}
@@ -164,8 +187,15 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
   );
 }
 
+const SOURCE_NOTE: Record<LibraryMeta["source"], string> = {
+  jellyfin: "Sinopse e nota do Jellyfin.",
+  anilist: "Sinopse e nota do AniList.",
+  wikipedia: "Resumo da Wikipédia.",
+};
+
 function Detail({
   item,
+  meta,
   onClose,
   deleting,
   deleteError,
@@ -173,6 +203,7 @@ function Detail({
   onDelete,
 }: {
   item: LibraryItem;
+  meta?: LibraryMeta;
   onClose: () => void;
   deleting: boolean;
   deleteError: unknown;
@@ -189,6 +220,9 @@ function Detail({
   );
   const picked = [...marked].filter((k) => onDisk.has(k));
   const count = episodeCount(item);
+  const [more, setMore] = useState(false);
+  const long = (meta?.synopsis?.length ?? 0) > 280;
+  const year = yearLabel(item, meta);
 
   const openConfirm = (what: "title" | "episodes") => {
     onResetDelete();
@@ -221,11 +255,22 @@ function Detail({
         <Icon.Close size={18} />
       </Button>
       <div className="flex gap-4 lg:pr-8">
-        <Cover src={item.imageUrl} label="" className="aspect-[2/3] w-20 shrink-0 rounded-lg ring-1 ring-line" />
+        <Cover src={coverOf(item, meta)} label="" className="aspect-[2/3] w-20 shrink-0 rounded-lg ring-1 ring-line" />
         <div className="min-w-0">
           <h3 className="text-lg font-semibold leading-tight">{item.name}</h3>
           <p className="mt-1 text-[13px] text-muted">
+            {meta?.rating !== undefined && (
+              <span className="font-semibold text-ink">
+                <span aria-hidden="true" className="text-accent-text">
+                  ★{" "}
+                </span>
+                {formatRating(meta.rating)}
+                <span className="font-normal text-muted">/10</span>
+                {" · "}
+              </span>
+            )}
             {TYPE_LABEL[item.type]}
+            {year && ` · ${year}`}
             {item.type !== "movie" && ` · ${count} episódio(s)`}
           </p>
           <p className="text-[13px] text-muted">
@@ -233,6 +278,34 @@ function Detail({
           </p>
         </div>
       </div>
+      {meta?.genres && (
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {meta.genres.slice(0, 5).map((g) => (
+            <Tag key={g}>{g}</Tag>
+          ))}
+        </div>
+      )}
+      {meta?.synopsis && (
+        <div className="mt-4">
+          <p
+            className={cx("text-sm leading-relaxed text-muted", !more && long && "line-clamp-5")}
+            lang={meta.lang}
+          >
+            {meta.synopsis}
+          </p>
+          {long && (
+            <button
+              type="button"
+              onClick={() => setMore((v) => !v)}
+              className="mt-1 text-sm font-medium text-accent-text underline-offset-2 hover:underline"
+              aria-expanded={more}
+            >
+              {more ? "Mostrar menos" : "Ler sinopse inteira"}
+            </button>
+          )}
+          <p className="mt-2 text-xs text-faint">{SOURCE_NOTE[meta.source]}</p>
+        </div>
+      )}
       {item.seasons.length > 0 && (
         <div className="mt-5 space-y-4">
           <p className="text-[13px] text-muted">Toque nos episódios para escolher quais apagar.</p>

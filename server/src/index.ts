@@ -8,6 +8,7 @@ import { refreshAfterDownload } from "./jellyfin/index.ts";
 import { JobManager, JobStore } from "./jobs/index.ts";
 import { diskSpace } from "./library/index.ts";
 import { MetaService } from "./meta/index.ts";
+import { WikiService } from "./meta/wiki.ts";
 import { defaultSettings, minFreeBytesOf, rootsOf, SettingsStore, type Settings } from "./settings/index.ts";
 
 const cfg = loadConfig();
@@ -39,6 +40,7 @@ const app = createApp({
   settings,
   refresh,
   meta: new MetaService({ enabled: cfg.metadata }),
+  wiki: new WikiService({ enabled: cfg.metadata }),
   // O disco que importa é o das bibliotecas (/media); TMP_DIR fica nele.
   disk: () => diskSpace(cfg.tmpDir),
 });

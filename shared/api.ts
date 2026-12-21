@@ -28,6 +28,8 @@ export interface TitleMeta {
   status?: string;
   /** Formato do AniList: TV, MOVIE, OVA… */
   format?: string;
+  /** Capa do AniList. */
+  cover?: string;
 }
 
 /**
@@ -126,6 +128,31 @@ export interface LibraryItem {
    */
   imageUrl?: string;
 }
+
+/** Metadados de um título da biblioteca, com a capa. */
+export interface LibraryMeta {
+  /**
+   * `jellyfin`: o que o Jellyfin já catalogou; `anilist`: anime; `wikipedia`:
+   * filme ou série que o Jellyfin não tem (resumo da Wikipédia, sem nota).
+   */
+  source: "jellyfin" | "anilist" | "wikipedia";
+  /** Idioma da sinopse quando não é o da interface (ex.: `en`). */
+  lang?: string;
+  year?: number;
+  /** Nota de 0 a 10, com uma casa. */
+  rating?: number;
+  synopsis?: string;
+  genres?: string[];
+  /** Capa: `/api/library/image/…` (Jellyfin), do AniList ou da Wikipédia. */
+  imageUrl?: string;
+}
+
+/**
+ * `POST /api/library/meta` com `{ keys: ["movie/Nome da pasta", …] }`: chave →
+ * metadados (`null` = sem dados). Chave ausente = ainda sem resposta (limite do
+ * AniList ou Jellyfin fora do ar): peça de novo depois.
+ */
+export type LibraryMetaResponse = Record<string, LibraryMeta | null>;
 
 /** Episódio no disco, como `LibraryItem.seasons` lista. */
 export interface LibraryEpisodeRef {

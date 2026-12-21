@@ -1,7 +1,14 @@
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { refreshAfterDownload, refreshLibrary, testConnection, type JellyfinSettings } from "../src/jellyfin/index.ts";
+import {
+  fetchPrimaryImage,
+  listItems,
+  refreshAfterDownload,
+  refreshLibrary,
+  testConnection,
+  type JellyfinSettings,
+} from "../src/jellyfin/index.ts";
 
 let requests: IncomingMessage[] = [];
 let status = 204;
@@ -160,5 +167,71 @@ describe("refreshAfterDownload", () => {
       skipped: false,
       error: "refresh do Jellyfin falhou (HTTP 404)",
     });
+  });
+});
+
+describe("listItems", () => {
+  it("lista filmes e séries com a pasta do título, nota e capa", async () => {
+    requests = [];
+    status = 200;
+    bodies = {
+      "/Items": {
+        Items: [
+          {
+            Id: "m1",
+            Type: "Movie",
+            Name: "Batman Ninja",
+            Path: "/media/movie/Batman Ninja (2018)/Batman Ninja (2018).mp4",
+            ProductionYear: 2018,
+            CommunityRating: 5.834,
+            Overview: "Batman no Japão feudal.",
+            Genres: ["Animação"],
+            ImageTags: { Primary: "t1" },
+          },
+          { Id: "s1", Type: "Series", Name: "Ruptura", Path: "D:\\Series\\Ruptura", Overview: " ", ImageTags: {} },
+          { Id: "x", Type: "BoxSet", Name: "Coleção" },
+        ],
+      },
+    };
+    expect(await listItems({ url, apiKey: "abc" })).toEqual([
+      {
+        id: "m1",
+        type: "Movie",
+        name: "Batman Ninja",
+        folder: "Batman Ninja (2018)",
+        year: 2018,
+        rating: 5.8,
+        overview: "Batman no Japão feudal.",
+        genres: ["Animação"],
+        imageTag: "t1",
+      },
+      { id: "s1", type: "Series", name: "Ruptura", folder: "Ruptura" },
+    ]);
+    const u = new URL(requests[0]!.url!, url);
+    expect(u.pathname).toBe("/Items");
+    expect(u.searchParams.get("Recursive")).toBe("true");
+    expect(u.searchParams.get("IncludeItemTypes")).toBe("Movie,Series");
+    expect(u.searchParams.get("Fields")).toBe("Overview,Path,Genres");
+    expect(requests[0]!.headers.authorization).toBe('MediaBrowser Token="abc"');
+  });
+
+  it("HTTP de erro e resposta estranha lançam erro", async () => {
+    status = 401;
+    bodies = {};
+    await expect(listItems({ url, apiKey: "x" })).rejects.toThrow("HTTP 401");
+    status = 200;
+    bodies = { "/Items": { ola: 1 } };
+    await expect(listItems({ url, apiKey: "x" })).rejects.toThrow("resposta inesperada");
+  });
+});
+
+describe("fetchPrimaryImage", () => {
+  it("pede a capa reduzida, com a tag", async () => {
+    requests = [];
+    status = 200;
+    bodies = {};
+    const res = await fetchPrimaryImage({ url, apiKey: "abc" }, "m1", "t1");
+    expect(res.status).toBe(200);
+    expect(requests[0]!.url).toBe("/Items/m1/Images/Primary?fillHeight=600&quality=90&tag=t1");
   });
 });

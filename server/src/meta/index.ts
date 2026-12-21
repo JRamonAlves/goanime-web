@@ -25,7 +25,7 @@ const BATCH = 25;
 /** Títulos por minuto: o AniList aceita 30 (cada alias conta como uma requisição); sobra folga. */
 const PER_MINUTE = 25;
 const FIELDS =
-  "seasonYear startDate { year } averageScore description(asHtml: false) genres episodes status format popularity title { romaji english } synonyms";
+  "seasonYear startDate { year } averageScore description(asHtml: false) genres episodes status format popularity title { romaji english } synonyms coverImage { large }";
 /** Candidatos por busca: a ordem do AniList às vezes põe um especial antes da série. */
 const CANDIDATES = 5;
 
@@ -49,6 +49,7 @@ interface Media {
   popularity?: number | null;
   title?: { romaji?: string | null; english?: string | null } | null;
   synonyms?: string[] | null;
+  coverImage?: { large?: string | null } | null;
 }
 
 /** Título comparável: minúsculas, sem acentos, aspas e pontuação. */
@@ -91,8 +92,8 @@ function stripTags(html: string): string {
   return out;
 }
 
-/** Texto do AniList sem HTML, sem a linha "(Source: …)" e com espaços juntos. */
-function plain(html: string): string {
+/** Texto do AniList (ou do Jellyfin) sem HTML, sem a linha "(Source: …)" e com espaços juntos. */
+export function plain(html: string): string {
   return stripTags(html)
     .replace(/&lt;|&gt;/gi, "")
     .replace(/\(Source:[^)]*\)/gi, "")
@@ -113,6 +114,7 @@ function toMeta(m: Media): TitleMeta {
   if (m.episodes) meta.episodes = m.episodes;
   if (m.status) meta.status = STATUS[m.status] ?? m.status;
   if (m.format) meta.format = m.format;
+  if (m.coverImage?.large) meta.cover = m.coverImage.large;
   return meta;
 }
 

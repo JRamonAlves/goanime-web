@@ -12,6 +12,7 @@ import type {
   JellyfinTestRequest,
   JellyfinTestResult,
   LibraryItem,
+  LibraryMetaResponse,
   MetaResponse,
   Scope,
   Season,
@@ -134,6 +135,37 @@ export function useJobs() {
 
 export function useLibrary() {
   return useQuery({ queryKey: ["library"], queryFn: () => request<LibraryItem[]>("/api/library") });
+}
+
+/**
+ * Capa, ano, nota e sinopse dos títulos da biblioteca (Jellyfin; AniList para
+ * anime). As chaves (`tipo/pasta`) vão na ordem da tela; o que faltar na
+ * resposta é pedido de novo, como em `useMeta`.
+ */
+export function useLibraryMeta(keys: string[]) {
+  const key = keys.join("\n");
+  const poll = useRef<MetaPoll>(undefined);
+  return useQuery({
+    queryKey: ["library-meta", key],
+    // O servidor aceita até 1000 chaves por pedido.
+    queryFn: async () => {
+      const parts = [];
+      for (let i = 0; i < keys.length; i += 500) {
+        parts.push(post<LibraryMetaResponse>("/api/library/meta", { keys: keys.slice(i, i + 500) }));
+      }
+      return Object.assign({}, ...(await Promise.all(parts))) as LibraryMetaResponse;
+    },
+    enabled: keys.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: TITLE_STALE,
+    retry: false,
+    refetchInterval: (q) => {
+      if (!q.state.data) return false;
+      const r = nextMetaPoll(poll.current, key, keys, q.state.data, q.state.dataUpdateCount);
+      poll.current = r.poll;
+      return r.delay;
+    },
+  });
 }
 
 /** Apaga do disco um título ou alguns episódios. Não dá para desfazer. */
