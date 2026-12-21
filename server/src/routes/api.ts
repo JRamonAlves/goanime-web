@@ -17,7 +17,7 @@ import type {
 } from "@goanime-web/shared";
 import { BridgeError, type BridgeTitle, type GoAnime } from "../goanime/index.ts";
 import { testConnection, type JellyfinOptions, type RefreshResult } from "../jellyfin/index.ts";
-import type { JobManager } from "../jobs/index.ts";
+import { FolderBusyError, type JobManager } from "../jobs/index.ts";
 import type { MetaQuery, MetaService } from "../meta/index.ts";
 import { deleteFromLibrary, LibraryError, listLibrary, NameError, rootFor } from "../library/index.ts";
 import { minFreeBytesOf, rootsOf, SettingsError, type SettingsStore } from "../settings/index.ts";
@@ -252,6 +252,7 @@ export function apiRoutes(deps: ApiDeps) {
       return c.json(res, 201);
     } catch (err) {
       if (err instanceof NameError || err instanceof RangeError) return c.json({ error: err.message }, 400);
+      if (err instanceof FolderBusyError) return c.json({ error: err.message }, 409);
       throw err;
     }
   });
@@ -264,8 +265,13 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/jobs/:id/retry", async (c) => {
-    const job = await deps.jobs.retry(c.req.param("id"));
-    return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
+    try {
+      const job = await deps.jobs.retry(c.req.param("id"));
+      return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
+    } catch (err) {
+      if (err instanceof FolderBusyError) return c.json({ error: err.message }, 409);
+      throw err;
+    }
   });
 
   api.post("/jobs/:id/pause", async (c) => {
@@ -303,13 +309,12 @@ export function apiRoutes(deps: ApiDeps) {
     const body = deleteLibraryBody.safeParse(await c.req.json().catch(() => undefined));
     if (!body.success) return c.json({ error: zodMessage(body.error) }, 400);
     const { type, name, episodes } = body.data;
-    if (deps.jobs.writesTo(type, name)) {
-      return c.json({ error: "Este título tem download na fila. Cancele ou remova o download antes de apagar." }, 409);
-    }
     let res: DeleteLibraryResponse;
     try {
-      res = await deleteFromLibrary(rootFor(rootsOf(deps.settings.get()), type), type, name, episodes);
+      const root = rootFor(rootsOf(deps.settings.get()), type);
+      res = await deps.jobs.withFolderReserved(type, name, () => deleteFromLibrary(root, type, name, episodes));
     } catch (err) {
+      if (err instanceof FolderBusyError) return c.json({ error: err.message }, 409);
       if (err instanceof LibraryError) return c.json({ error: err.message }, err.kind === "invalid" ? 400 : 404);
       throw err;
     }
