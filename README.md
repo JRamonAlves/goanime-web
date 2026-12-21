@@ -45,7 +45,7 @@ Procura em todas as fontes do GoAnime de uma vez, ou só nas PT-BR, ou só em fi
 </td>
 <td align="center" width="33%">
 <h3>⭐ Nota, ano e sinopse</h3>
-Os animes ganham nota, ano, gêneros e sinopse do <a href="https://anilist.co">AniList</a>. Dublado ou Legendado se escolhe no painel do título.
+Os animes ganham nota, ano, gêneros e sinopse do <a href="https://anilist.co">AniList</a>. Na biblioteca, filmes e séries ganham capa e sinopse do seu Jellyfin. Dublado ou Legendado se escolhe no painel do título.
 </td>
 <td align="center" width="33%">
 <h3>📦 Temporadas inteiras</h3>
@@ -169,6 +169,8 @@ A aba **Configurações** muda, sem reiniciar o container, a integração com o 
 
 No Jellyfin, a tela pede a URL e uma API key (Painel → Chaves de API), tem um botão **Testar conexão** (`GET /System/Info`) e deixa escolher o refresh depois do download: todas as bibliotecas (`POST /Library/Refresh`) ou só a do tipo baixado (`POST /Items/{id}/Refresh`), com uma biblioteca do Jellyfin para anime, uma para série e uma para filme. A API key salva nunca volta inteira para o navegador, e trocar a URL exige digitar a chave de novo.
 
+Com a integração ligada, a aba **Biblioteca** também mostra capa, ano, nota, gêneros e sinopse do que o Jellyfin já catalogou (`GET /Items`), inclusive títulos que não foram baixados pelo goanime-web. A pasta no disco é comparada com a pasta do item no Jellyfin (ou com o nome e o ano). As capas passam pelo servidor, então o navegador não precisa alcançar o Jellyfin. Anime que o Jellyfin não tem cai no AniList; filme e série sem Jellyfin ficam sem esses dados. A lista do Jellyfin é guardada por 10 minutos.
+
 > [!WARNING]
 > A interface não tem login: quem abre o GoAnime Web pode mudar as configurações, inclusive para onde os downloads vão. Deixe a porta só na rede local (ou na Tailscale), ou ponha na frente um proxy reverso com autenticação.
 
@@ -235,6 +237,8 @@ flowchart LR
 | `POST /api/jobs/{id}/cancel` · `POST /api/jobs/{id}/retry` · `DELETE /api/jobs/{id}` | cancelar, tentar de novo os que falharam, remover do histórico |
 | `POST /api/meta` | `{ids: [...]}` → `{id: {year, rating, synopsis, genres, episodes, status, format} \| null}`; ids ainda sem resposta ficam de fora |
 | `GET /api/library?type=anime\|series\|movie` | conteúdo das bibliotecas |
+| `POST /api/library/meta` | `{keys: ["movie/<pasta>", ...]}` → `{key: {source, year, rating, synopsis, genres, imageUrl} \| null}` (Jellyfin; AniList para anime); chaves ainda sem resposta ficam de fora |
+| `GET /api/library/image/:id?tag=` | capa de um item do Jellyfin, repassada pelo servidor |
 | `GET /api/disk` | `{freeBytes, totalBytes, minFreeBytes}` |
 
 Os erros vêm sempre em JSON: `{"error": "mensagem"}`.
@@ -326,7 +330,7 @@ O workflow [`docker.yml`](.github/workflows/docker.yml) roda lint, testes (Node 
 - **PlutoTV** e **Pomfy** não aparecem na busca: a API pública não lista episódios nem resolve stream delas, e o player delas não é o painel da StartFlix.
 - O **AnimesDigital** não aparece na busca: a biblioteca pública devolve a página do player do Blogger, e não o vídeo.
 - O **Goyabu** fica desligado no GoAnime (responde HTTP 403). Só aparece se você ligar com `GOANIME_ENABLED_SOURCES`.
-- Nota, ano e sinopse só existem para **anime**, e a sinopse vem em inglês. Título com nome só em português (ex.: *Frieren e a Jornada para o Além*) pode não ser achado no AniList. Filmes e séries do catálogo ficam sem esses dados.
+- Nota, ano e sinopse só existem para **anime**, e a sinopse vem em inglês. Título com nome só em português (ex.: *Frieren e a Jornada para o Além*) pode não ser achado no AniList. Filmes e séries do catálogo ficam sem esses dados na busca; na biblioteca, só com o Jellyfin configurado.
 - O AniList aceita uns 30 pedidos por minuto. Numa busca grande, as notas chegam aos poucos, começando pelos resultados filtrados.
 - A imagem publicada é só `linux/amd64`.
 

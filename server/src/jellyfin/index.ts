@@ -130,3 +130,83 @@ export function refreshAfterDownload(
   const itemId = s.refreshMode === "library" ? s.libraryIds[type] : undefined;
   return refreshLibrary({ ...opts, url: s.url, apiKey: s.apiKey, itemId });
 }
+
+/** Filme ou série que o Jellyfin já catalogou. */
+export interface JellyfinItem {
+  id: string;
+  type: "Movie" | "Series";
+  name: string;
+  /** Nome da pasta do título no disco (a do filme, não o arquivo). */
+  folder?: string;
+  year?: number;
+  rating?: number;
+  overview?: string;
+  genres?: string[];
+  /** Tag da capa (`ImageTags.Primary`); ausente = sem capa. */
+  imageTag?: string;
+}
+
+const itemsResponse = z.object({
+  Items: z.array(
+    z.object({
+      Id: z.string(),
+      Type: z.string(),
+      Name: z.string().nullish(),
+      Path: z.string().nullish(),
+      ProductionYear: z.number().nullish(),
+      CommunityRating: z.number().nullish(),
+      Overview: z.string().nullish(),
+      Genres: z.array(z.string()).nullish(),
+      ImageTags: z.record(z.string(), z.string()).nullish(),
+    }),
+  ),
+});
+
+/** Última parte de um caminho, com `/` ou `\\` (Jellyfin no Windows). */
+const basename = (p: string) => p.split(/[\\/]+/).filter(Boolean).at(-1);
+
+/**
+ * Filmes e séries catalogados (`GET /Items`, recursivo, com API key: sem usuário).
+ * Lança erro se o Jellyfin não responder.
+ */
+export async function listItems(opts: JellyfinOptions): Promise<JellyfinItem[]> {
+  const u = endpoint(opts.url, "Items");
+  u.search = new URLSearchParams({
+    Recursive: "true",
+    IncludeItemTypes: "Movie,Series",
+    Fields: "Overview,Path,Genres",
+    EnableImageTypes: "Primary",
+    ImageTypeLimit: "1",
+    EnableUserData: "false",
+    EnableTotalRecordCount: "false",
+  }).toString();
+  const res = await fetch(u, { headers: authHeader(opts.apiKey), signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000) });
+  if (!res.ok) throw new JellyfinHttpError(res.status);
+  const parsed = itemsResponse.safeParse(await res.json());
+  if (!parsed.success) throw new Error("resposta inesperada de /Items");
+  const out: JellyfinItem[] = [];
+  for (const i of parsed.data.Items) {
+    if (i.Type !== "Movie" && i.Type !== "Series") continue;
+    // O caminho do filme é o do arquivo; o da série, a pasta.
+    const dir = i.Path ? (i.Type === "Movie" ? i.Path.replace(/[\\/]+[^\\/]*$/, "") : i.Path) : undefined;
+    const item: JellyfinItem = { id: i.Id, type: i.Type, name: i.Name ?? "" };
+    const folder = dir && basename(dir);
+    if (folder) item.folder = folder;
+    if (i.ProductionYear) item.year = i.ProductionYear;
+    if (i.CommunityRating) item.rating = Math.round(i.CommunityRating * 10) / 10;
+    if (i.Overview?.trim()) item.overview = i.Overview;
+    if (i.Genres?.length) item.genres = i.Genres;
+    if (i.ImageTags?.Primary) item.imageTag = i.ImageTags.Primary;
+    out.push(item);
+  }
+  return out;
+}
+
+/** Capa de um item (`GET /Items/{id}/Images/Primary`), já reduzida pelo Jellyfin. */
+export async function fetchPrimaryImage(opts: JellyfinOptions, id: string, tag?: string): Promise<Response> {
+  const u = endpoint(opts.url, `Items/${encodeURIComponent(id)}/Images/Primary`);
+  const q = new URLSearchParams({ fillHeight: "600", quality: "90" });
+  if (tag) q.set("tag", tag);
+  u.search = q.toString();
+  return fetch(u, { headers: authHeader(opts.apiKey), signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000) });
+}

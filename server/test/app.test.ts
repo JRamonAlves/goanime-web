@@ -11,6 +11,7 @@ import type {
   JellyfinTestRequest,
   JellyfinTestResult,
   LibraryItem,
+  LibraryMetaResponse,
   MetaResponse,
   Season,
   SettingsView,
@@ -23,12 +24,14 @@ import { defaultSettings, minFreeBytesOf, rootsOf, SettingsStore } from "../src/
 import { BridgeGoAnime } from "../src/goanime/index.ts";
 import { JobManager, JobStore } from "../src/jobs/index.ts";
 import { MetaService } from "../src/meta/index.ts";
+import { LibraryMetaService } from "../src/library/meta.ts";
 import { fakeBridge, waitFor } from "./helpers.ts";
 
 const GB = 1024 ** 3;
 const quiet = () => undefined;
 
 async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () => number } = {}) {
+  const images: string[] = [];
   const root = mkdtempSync(join(tmpdir(), "gaw-app-"));
   const publicDir = join(root, "public");
   const { mkdirSync } = await import("node:fs");
@@ -87,8 +90,21 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
       return Response.json({ data });
     }) as typeof fetch,
   });
+  const libraryMeta = new LibraryMetaService({
+    jellyfin: () => settings.get().jellyfin,
+    anilist: meta,
+    listItems: async () => [
+      { id: "f".repeat(32), type: "Movie", name: "Batman Ninja", folder: "Batman Ninja (2018)", year: 2018, imageTag: "t1" },
+    ],
+    fetchImage: async (_o, id, tag) => {
+      images.push(`${id}:${tag}`);
+      return new Response("png", { headers: { "Content-Type": id.startsWith("f") ? "image/png" : "text/html" } });
+    },
+    log: quiet,
+  });
   const app = createApp({
     meta,
+    libraryMeta,
     bridge,
     publicDir,
     goanime,
@@ -115,7 +131,7 @@ async function setup(opts: { bridge?: string; env?: NodeJS.ProcessEnv; now?: () 
   const put = <T>(path: string, body: unknown) =>
     json<T>(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const search = async (q = "frieren") => (await json<Title[]>(`/api/search?q=${q}`)).body;
-  return { root, roots, app, jobs, json, post, put, search, refreshes, jellyfinTests, metaSearches };
+  return { root, roots, app, jobs, json, post, put, search, refreshes, jellyfinTests, metaSearches, images };
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -445,6 +461,36 @@ describe("biblioteca e disco", () => {
     ]);
     expect((await ctx.json("/api/library?type=movie")).body).toEqual([]);
     expect((await ctx.json("/api/library?type=x")).status).toBe(400);
+  });
+
+  it("POST /api/library/meta: Jellyfin para filme, AniList para anime, chave inválida sem dados", async () => {
+    const res = await ctx.post<LibraryMetaResponse>("/api/library/meta", {
+      keys: ["movie/Batman Ninja (2018)", "anime/Frieren", "series/Nada", "x"],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      "movie/Batman Ninja (2018)": {
+        source: "jellyfin",
+        year: 2018,
+        imageUrl: `/api/library/image/${"f".repeat(32)}?tag=t1`,
+      },
+      "anime/Frieren": { source: "anilist", year: 2023, rating: 9.1 },
+      "series/Nada": null,
+      x: null,
+    });
+    expect((await ctx.post("/api/library/meta", { keys: "x" })).status).toBe(400);
+  });
+
+  it("GET /api/library/image/:id repassa a capa do Jellyfin, só imagem", async () => {
+    const res = await ctx.app.request(`/api/library/image/${"f".repeat(32)}?tag=t1`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(res.headers.get("cache-control")).toContain("immutable");
+    expect(await res.text()).toBe("png");
+    expect(ctx.images).toEqual([`${"f".repeat(32)}:t1`]);
+    expect((await ctx.app.request(`/api/library/image/${"e".repeat(32)}`)).status).toBe(404);
+    expect((await ctx.app.request("/api/library/image/..%2Fetc")).status).toBe(400);
+    expect((await ctx.app.request(`/api/library/image/${"f".repeat(32)}?tag=a/b`)).status).toBe(400);
   });
 
   it("GET /api/disk", async () => {

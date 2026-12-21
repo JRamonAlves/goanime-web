@@ -7,6 +7,7 @@ import type {
   Disk,
   Episode,
   JellyfinTestResult,
+  LibraryMetaResponse,
   MediaType,
   MetaResponse,
   Season,
@@ -19,6 +20,7 @@ import { testConnection, type JellyfinOptions } from "../jellyfin/index.ts";
 import type { JobManager } from "../jobs/index.ts";
 import type { MetaQuery, MetaService } from "../meta/index.ts";
 import { listLibrary, NameError, rootFor } from "../library/index.ts";
+import { LibraryMetaService, type LibraryQuery } from "../library/meta.ts";
 import { minFreeBytesOf, rootsOf, SettingsError, type SettingsStore } from "../settings/index.ts";
 
 export interface ApiDeps {
@@ -30,6 +32,8 @@ export interface ApiDeps {
   testJellyfin?: (opts: JellyfinOptions) => Promise<JellyfinTestResult>;
   /** Metadados (AniList). Sem ele, `/api/meta` devolve tudo sem dados. */
   meta?: MetaService;
+  /** Capa e sinopse da biblioteca (padrão: Jellyfin salvo nas configurações, com o AniList para anime). */
+  libraryMeta?: LibraryMetaService;
   /** Validade do cache `id → ref` (padrão 1 h). */
   titleTtlMs?: number;
   now?: () => number;
@@ -59,6 +63,12 @@ const createJobBody = z.object({
 });
 const metaBody = z.object({ ids: z.array(z.string().max(40)).max(200) });
 const libraryQuery = z.object({ type: z.enum(MEDIA_TYPES).optional() });
+const libraryMetaBody = z.object({ keys: z.array(z.string().max(300)).max(1000) });
+const LIBRARY_KEY = /^(anime|series|movie)\/(.+)$/;
+const imageParams = z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/i),
+  tag: z.string().regex(/^[\w-]{1,64}$/).optional(),
+});
 const jellyfinTestBody = z.object({
   url: z.string().trim().max(500),
   apiKey: z.string().trim().max(200).optional(),
@@ -128,6 +138,9 @@ export function apiRoutes(deps: ApiDeps) {
     for (const [id, t] of cache) if (t.expires < now()) cache.delete(id);
   };
   const expired = (c: Context) => c.json({ error: "Título expirado ou desconhecido. Faça a busca de novo." }, 404);
+
+  const libraryMeta =
+    deps.libraryMeta ?? new LibraryMetaService({ jellyfin: () => deps.settings.get().jellyfin, anilist: deps.meta });
 
   const api = new Hono();
 
@@ -284,6 +297,45 @@ export function apiRoutes(deps: ApiDeps) {
         return imageUrl ? { ...item, imageUrl } : item;
       }),
     );
+  });
+
+  api.post("/library/meta", async (c) => {
+    const body = libraryMetaBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return c.json({ error: "Envie { keys: [...] }" }, 400);
+    const out: LibraryMetaResponse = {};
+    const queries: LibraryQuery[] = [];
+    for (const key of new Set(body.data.keys)) {
+      const m = LIBRARY_KEY.exec(key);
+      if (m) queries.push({ key, type: m[1] as MediaType, name: m[2]! });
+      else out[key] = null;
+    }
+    for (const [key, meta] of await libraryMeta.lookup(queries)) out[key] = meta;
+    return c.json(out);
+  });
+
+  // Capa do Jellyfin pelo servidor: o navegador nem sempre alcança o Jellyfin, e a API key não sai daqui.
+  api.get("/library/image/:id", async (c) => {
+    const p = imageParams.safeParse({ id: c.req.param("id"), tag: c.req.query("tag") });
+    if (!p.success) return c.json({ error: "Imagem inválida" }, 400);
+    let res: Response | undefined;
+    try {
+      res = await libraryMeta.image(p.data.id, p.data.tag);
+    } catch {
+      return c.json({ error: "O Jellyfin não respondeu" }, 502);
+    }
+    if (!res) return c.json({ error: "Integração com o Jellyfin desativada" }, 404);
+    const type = res.headers.get("content-type") ?? "";
+    if (!res.ok || !type.startsWith("image/")) {
+      await res.body?.cancel();
+      return c.json({ error: "Capa não encontrada" }, 404);
+    }
+    return new Response(res.body, {
+      headers: {
+        "Content-Type": type,
+        // Com a tag, a URL muda quando a capa muda.
+        "Cache-Control": p.data.tag ? "public, max-age=604800, immutable" : "public, max-age=3600",
+      },
+    });
   });
 
   api.get("/disk", async (c) => {
