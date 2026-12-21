@@ -1,8 +1,17 @@
 import { useMemo, useState } from "react";
-import type { LibraryItem, MediaType } from "@goanime-web/shared";
+import type { LibraryEpisodeRef, LibraryItem, MediaType } from "@goanime-web/shared";
 import { pad } from "@goanime-web/shared/names";
 import { useDeleteMedia, useLibrary } from "../api.ts";
-import { deletedSummary, episodeKey, episodeNum, episodeRefs, fold, formatBytes, toggleAll } from "../lib/logic.ts";
+import {
+  deletedSummary,
+  emptiedFolders,
+  episodeKey,
+  episodeNum,
+  episodeRefs,
+  fold,
+  formatBytes,
+  toggleAll,
+} from "../lib/logic.ts";
 import { Button, Chip, ConfirmDialog, Cover, cx, Empty, ErrorBox, Icon, inputClass, Notice, Spinner } from "../ui.tsx";
 
 const TYPES: { value: MediaType | "all"; label: string }[] = [
@@ -21,6 +30,13 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
   const [text, setText] = useState("");
   const [selectedKey, setSelectedKey] = useState<string>();
   const [deleted, setDeleted] = useState<{ text: string; warning?: string }>();
+  // A exclusão fica aqui, e não no detalhe: a biblioteca pode atualizar e fechar
+  // o detalhe antes da resposta, e o aviso do que foi apagado não se perde.
+  const del = useDeleteMedia();
+  const remove = async (item: LibraryItem, episodes?: LibraryEpisodeRef[]) => {
+    const r = await del.mutateAsync({ type: item.type, name: item.name, episodes });
+    setDeleted({ text: deletedSummary(item.name, r), warning: r.warning });
+  };
   const all = useMemo(() => library.data ?? [], [library.data]);
   const list = useMemo(() => {
     const words = fold(text).split(/\s+/).filter(Boolean);
@@ -136,7 +152,10 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
               key={keyOf(selected)}
               item={selected}
               onClose={() => setSelectedKey(undefined)}
-              onDeleted={(text, warning) => setDeleted({ text, warning })}
+              deleting={del.isPending}
+              deleteError={del.error}
+              onResetDelete={del.reset}
+              onDelete={(episodes) => remove(selected, episodes)}
             />
           )}
         </div>
@@ -148,13 +167,19 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
 function Detail({
   item,
   onClose,
-  onDeleted,
+  deleting,
+  deleteError,
+  onResetDelete,
+  onDelete,
 }: {
   item: LibraryItem;
   onClose: () => void;
-  onDeleted: (text: string, warning?: string) => void;
+  deleting: boolean;
+  deleteError: unknown;
+  onResetDelete: () => void;
+  /** Rejeita com o erro, que também chega em `deleteError`. */
+  onDelete: (episodes?: LibraryEpisodeRef[]) => Promise<void>;
 }) {
-  const del = useDeleteMedia();
   const [marked, setMarked] = useState<Set<string>>(() => new Set());
   const [confirm, setConfirm] = useState<"title" | "episodes">();
   // Episódio que saiu do disco por fora (outra aba, Atualizar) sai da seleção.
@@ -166,19 +191,16 @@ function Detail({
   const count = episodeCount(item);
 
   const openConfirm = (what: "title" | "episodes") => {
-    del.reset();
+    onResetDelete();
     setConfirm(what);
   };
   const run = () =>
-    del.mutate(
-      { type: item.type, name: item.name, episodes: confirm === "episodes" ? episodeRefs(picked) : undefined },
-      {
-        onSuccess: (r) => {
-          setConfirm(undefined);
-          setMarked(new Set());
-          onDeleted(deletedSummary(item.name, r), r.warning);
-        },
+    onDelete(confirm === "episodes" ? episodeRefs(picked) : undefined).then(
+      () => {
+        setConfirm(undefined);
+        setMarked(new Set());
       },
+      () => undefined, // o erro aparece no diálogo
     );
 
   return (
@@ -293,8 +315,8 @@ function Detail({
           }
           confirmLabel="Apagar do disco"
           busyLabel="Apagando…"
-          busy={del.isPending}
-          error={del.error}
+          busy={deleting}
+          error={deleteError}
           onConfirm={run}
           onClose={() => setConfirm(undefined)}
         >
@@ -302,18 +324,37 @@ function Detail({
             <p>
               A pasta inteira sai do disco
               {item.type !== "movie" && <>, com {count === 1 ? "1 episódio" : `${count} episódios`}</>} (
-              {formatBytes(item.sizeBytes)}).
+              {formatBytes(item.sizeBytes)}), e com ela pôster, metadados e o que mais tiver dentro.
             </p>
           ) : (
             <>
               <MarkedList item={item} keys={picked} />
               <p>Legendas e arquivos do Jellyfin com o mesmo nome vão junto.</p>
+              <FolderCleanup item={item} keys={picked} />
             </>
           )}
           <p>Não dá para desfazer.</p>
         </ConfirmDialog>
       )}
     </aside>
+  );
+}
+
+/** Aviso de pasta que sai inteira porque fica sem vídeo (temporada ou o título todo). */
+function FolderCleanup({ item, keys }: { item: LibraryItem; keys: string[] }) {
+  const { title, seasons } = emptiedFolders(item, keys);
+  const tail = "com pôster, metadados e o que mais tiver dentro.";
+  if (title) {
+    return <p className="font-medium text-warn">São todos os episódios: a pasta do título sai inteira, {tail}</p>;
+  }
+  if (seasons.length === 0) return null;
+  const names = seasons.map((n) => (n === 0 ? "Especiais" : `Temporada ${pad(n)}`));
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} e ${names.at(-1)}`;
+  return (
+    <p className="font-medium text-warn">
+      {list} {names.length === 1 ? "fica sem episódio: a pasta sai inteira" : "ficam sem episódio: as pastas saem inteiras"},{" "}
+      {tail}
+    </p>
   );
 }
 

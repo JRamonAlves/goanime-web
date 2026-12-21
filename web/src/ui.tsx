@@ -365,7 +365,12 @@ export function useDialog(ref: RefObject<HTMLElement | null>, onClose: () => voi
       }
       if (e.key !== "Tab" || !el) return;
       const items = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((n) => n.offsetParent !== null);
-      if (items.length === 0) return;
+      if (items.length === 0) {
+        // Tudo desabilitado (ex.: apagando): o foco fica no próprio diálogo.
+        e.preventDefault();
+        el.focus();
+        return;
+      }
       const a = items[0]!;
       const z = items[items.length - 1]!;
       // O próprio diálogo (focado ao abrir) também é borda: Shift+Tab nele vai para o fim.
@@ -415,6 +420,10 @@ export function ConfirmDialog({
     if (!busy) onClose();
   };
   useDialog(ref, close);
+  // Os botões ficam desabilitados enquanto apaga: o foco passa para o diálogo e não cai na página de trás.
+  useEffect(() => {
+    if (busy) ref.current?.focus();
+  }, [busy]);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center">
       <div className="absolute inset-0 bg-scrim" onClick={close} aria-hidden="true" />
@@ -424,7 +433,9 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={`${id}-t`}
         aria-describedby={`${id}-d`}
-        className="relative w-full max-w-md rounded-2xl border border-line bg-surface p-5 shadow-2xl"
+        aria-busy={busy}
+        tabIndex={-1}
+        className="relative w-full max-w-md rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none"
       >
         <h2 id={`${id}-t`} className="text-[17px] font-semibold leading-snug">
           {title}

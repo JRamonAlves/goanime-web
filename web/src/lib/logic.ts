@@ -437,6 +437,17 @@ export function toggleAll(selected: ReadonlySet<string>, keys: string[]): Set<st
   return next;
 }
 
+/**
+ * Pastas que a exclusão dos episódios marcados apaga inteiras, porque ficam
+ * sem vídeo: as temporadas, ou o título todo quando não sobra nenhum.
+ */
+export function emptiedFolders(item: LibraryItem, keys: Iterable<string>): { title: boolean; seasons: number[] } {
+  const set = new Set(keys);
+  const full = item.seasons.filter((s) => s.episodes.length > 0 && s.episodes.every((e) => set.has(episodeKey(s.number, e))));
+  const title = full.length > 0 && full.length === item.seasons.filter((s) => s.episodes.length > 0).length;
+  return { title, seasons: title ? [] : full.map((s) => s.number) };
+}
+
 /** Frase do que foi apagado, para o aviso depois da exclusão. */
 export function deletedSummary(name: string, r: DeleteLibraryResponse): string {
   const freed = `${formatBytes(r.freedBytes)} liberados`;

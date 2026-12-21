@@ -4,6 +4,7 @@ import {
   availableYears,
   defaultMediaType,
   deletedSummary,
+  emptiedFolders,
   episodeKey,
   episodeRefs,
   toggleAll,
@@ -433,6 +434,22 @@ describe("exclusão na Biblioteca", () => {
     expect([...some].sort()).toEqual(["1/1", "1/2"]);
     expect([...toggleAll(new Set([...some, "2/1"]), ["1/1", "1/2"])]).toEqual(["2/1"]);
     expect([...toggleAll(new Set(["2/1"]), [])]).toEqual(["2/1"]);
+  });
+
+  it("emptiedFolders: temporada sem episódio e título sem episódio", () => {
+    const item: LibraryItem = {
+      type: "anime",
+      name: "Frieren",
+      sizeBytes: 0,
+      updatedAt: "",
+      seasons: [
+        { number: 0, episodes: ["1.5"] },
+        { number: 1, episodes: ["1", "2"] },
+      ],
+    };
+    expect(emptiedFolders(item, ["1/1"])).toEqual({ title: false, seasons: [] });
+    expect(emptiedFolders(item, ["0/1.5", "1/1"])).toEqual({ title: false, seasons: [0] });
+    expect(emptiedFolders(item, ["0/1.5", "1/1", "1/2"])).toEqual({ title: true, seasons: [] });
   });
 
   it("deletedSummary", () => {
