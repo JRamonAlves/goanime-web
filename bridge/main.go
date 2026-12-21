@@ -16,7 +16,7 @@ import (
 )
 
 // Version of the bridge; bump together with the GoAnime version in go.mod.
-const Version = "0.1.0+goanime-v2.0.5"
+const Version = "0.1.0+goanime-v2.0.6"
 
 // Exit codes (contract).
 const (
