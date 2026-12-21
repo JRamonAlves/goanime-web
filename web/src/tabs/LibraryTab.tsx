@@ -348,15 +348,20 @@ function FolderCleanup({ item, keys }: { item: LibraryItem; keys: string[] }) {
     return <p className="font-medium text-warn">São todos os episódios: a pasta do título sai inteira, {tail}</p>;
   }
   // A tela agrupa por número no nome do arquivo; o servidor limpa por pasta. Sem
-  // como saber a pasta de cada vídeo aqui, a regra vai escrita sempre.
-  if (seasons.length === 0) return <p>Uma pasta que ficar sem nenhum vídeo sai inteira, {tail}</p>;
+  // como saber a pasta de cada vídeo aqui, a regra vai escrita sempre, junto do
+  // aviso das temporadas que dá para ver pela listagem.
+  const rule = <p>Uma pasta que ficar sem nenhum vídeo sai inteira, {tail}</p>;
+  if (seasons.length === 0) return rule;
   const names = seasons.map((n) => (n === 0 ? "Especiais" : `Temporada ${pad(n)}`));
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} e ${names.at(-1)}`;
   return (
-    <p className="font-medium text-warn">
-      {list} {names.length === 1 ? "fica sem episódio: a pasta sai inteira" : "ficam sem episódio: as pastas saem inteiras"},{" "}
-      {tail}
-    </p>
+    <>
+      <p className="font-medium text-warn">
+        {list} {names.length === 1 ? "fica sem episódio: a pasta sai inteira" : "ficam sem episódio: as pastas saem inteiras"},{" "}
+        {tail}
+      </p>
+      {rule}
+    </>
   );
 }
 
