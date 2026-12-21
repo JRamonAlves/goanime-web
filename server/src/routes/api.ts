@@ -129,21 +129,39 @@ export const sameOriginOnly: MiddlewareHandler = async (c, next) => {
   if (/^(GET|HEAD|OPTIONS)$/.test(c.req.method)) return next();
   const site = c.req.header("sec-fetch-site");
   const origin = c.req.header("origin");
-  const foreign = site
-    ? site !== "same-origin" && site !== "none"
-    : origin !== undefined && !sameHost(origin, c.req.header("host") ?? new URL(c.req.url).host);
+  const foreign = site ? site !== "same-origin" && site !== "none" : origin !== undefined && origin !== ownOrigin(c);
   if (foreign) return c.json({ error: "Pedido de outro site recusado" }, 403);
   const type = c.req.header("content-type");
-  if (type && !/^application\/json\b/i.test(type)) return c.json({ error: "Envie o corpo em JSON" }, 415);
+  if (type && !isJson(type)) return notJson(c);
   return next();
 };
 
-function sameHost(origin: string, host: string): boolean {
+const isJson = (type: string) => /^application\/json\b/i.test(type);
+const notJson = (c: Context) => c.json({ error: "Envie o corpo em JSON (Content-Type: application/json)" }, 415);
+const firstValue = (v: string | undefined) => v?.split(",")[0]?.trim() || undefined;
+
+/**
+ * Origem pública do servidor (esquema, host e porta), como o navegador a vê.
+ * Atrás de um proxy reverso com HTTPS, vem de `X-Forwarded-Proto` e
+ * `X-Forwarded-Host`: um site de fora não consegue pôr esses cabeçalhos num
+ * pedido sem preflight do CORS.
+ */
+function ownOrigin(c: Context): string | undefined {
+  const url = new URL(c.req.url);
+  const proto = firstValue(c.req.header("x-forwarded-proto")) ?? url.protocol.slice(0, -1);
+  const host = firstValue(c.req.header("x-forwarded-host")) ?? c.req.header("host") ?? url.host;
   try {
-    return new URL(origin).host === host;
+    return new URL(`${proto}://${host}`).origin;
   } catch {
-    return false; // inclusive `Origin: null`
+    return undefined;
   }
+}
+
+/** Corpo JSON do pedido; `NOT_JSON` se o Content-Type não for JSON (um `Blob` sem tipo de outro site, por exemplo). */
+const NOT_JSON = Symbol("not-json");
+async function readJson(c: Context): Promise<unknown> {
+  if (!isJson(c.req.header("content-type") ?? "")) return NOT_JSON;
+  return c.req.json().catch(() => undefined);
 }
 
 export function apiRoutes(deps: ApiDeps) {
@@ -193,7 +211,9 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/meta", async (c) => {
-    const body = metaBody.safeParse(await c.req.json().catch(() => undefined));
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = metaBody.safeParse(raw);
     if (!body.success) return c.json({ error: "Envie { ids: [...] }" }, 400);
     const out: MetaResponse = {};
     const queries: MetaQuery[] = [];
@@ -237,7 +257,9 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/jobs", async (c) => {
-    const body = createJobBody.safeParse(await c.req.json().catch(() => undefined));
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = createJobBody.safeParse(raw);
     if (!body.success) return c.json({ error: zodMessage(body.error) }, 400);
     const b = body.data;
     const t = lookup(b.titleId);
@@ -335,7 +357,9 @@ export function apiRoutes(deps: ApiDeps) {
 
   // Apaga do disco. Sem login, como o resto: quem acessa a interface apaga (veja o README).
   api.post("/library/delete", async (c) => {
-    const body = deleteLibraryBody.safeParse(await c.req.json().catch(() => undefined));
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = deleteLibraryBody.safeParse(raw);
     if (!body.success) return c.json({ error: zodMessage(body.error) }, 400);
     const { type, name, episodes } = body.data;
     let res: DeleteLibraryResponse;
@@ -365,7 +389,8 @@ export function apiRoutes(deps: ApiDeps) {
   api.get("/settings", (c) => c.json(deps.settings.view() satisfies SettingsView));
 
   api.put("/settings", async (c) => {
-    const body: unknown = await c.req.json().catch(() => undefined);
+    const body = await readJson(c);
+    if (body === NOT_JSON) return notJson(c);
     if (body === undefined) return c.json({ error: "Corpo JSON inválido" }, 400);
     try {
       await deps.settings.update(body as SettingsUpdate); // o store valida
@@ -377,7 +402,9 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/settings/jellyfin/test", async (c) => {
-    const body = jellyfinTestBody.safeParse(await c.req.json().catch(() => undefined));
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = jellyfinTestBody.safeParse(raw);
     if (!body.success) return c.json({ error: "Informe a URL do Jellyfin" }, 400);
     const { url, apiKey } = body.data;
     const saved = deps.settings.get().jellyfin;

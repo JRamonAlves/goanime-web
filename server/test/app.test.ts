@@ -519,15 +519,50 @@ describe("biblioteca e disco", () => {
     expect(ok.status).toBe(200);
   });
 
-  it("pedido com Origin do mesmo host passa", async () => {
+  it("Origin precisa ser a mesma origem inteira, com esquema, inclusive atrás de proxy", async () => {
+    const id = await download(ctx, ["1"]);
+    await waitFor(() => ctx.jobs.get(id)?.status === "done");
+    const send = (origin: string, extra: Record<string, string> = {}) =>
+      ctx.app.request("http://casa.lan:8282/api/library/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin, Host: "casa.lan:8282", ...extra },
+        body: JSON.stringify({ type: "anime", name: "Frieren" }),
+      });
+    expect((await send("https://casa.lan:8282")).status).toBe(403);
+    expect((await send("http://casa.lan:9999")).status).toBe(403);
+    expect((await send("https://casa.lan", { "X-Forwarded-Proto": "https", "X-Forwarded-Host": "outro.lan" })).status).toBe(403);
+    expect((await send("https://casa.lan", { "X-Forwarded-Proto": "https, http", "X-Forwarded-Host": "casa.lan" })).status).toBe(200);
+  });
+
+  it("pedido com Origin igual ao servidor passa", async () => {
     const id = await download(ctx, ["1"]);
     await waitFor(() => ctx.jobs.get(id)?.status === "done");
     const res = await ctx.app.request("http://casa.lan:8282/api/library/delete", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Origin: "https://casa.lan:8282", Host: "casa.lan:8282" },
+      headers: { "Content-Type": "application/json", Origin: "http://casa.lan:8282", Host: "casa.lan:8282" },
       body: JSON.stringify({ type: "anime", name: "Frieren" }),
     });
     expect(res.status).toBe(200);
+  });
+
+  it("rota que lê JSON recusa corpo sem Content-Type; POST sem corpo segue aceito", async () => {
+    const id = await download(ctx, ["1"]);
+    await waitFor(() => ctx.jobs.get(id)?.status === "done");
+    // `fetch(url, { method: "POST", body: new Blob([json]) })` de outro site: sem Content-Type e sem preflight.
+    const body = new Blob([JSON.stringify({ type: "anime", name: "Frieren" })]);
+    for (const [path, method] of [
+      ["/api/library/delete", "POST"],
+      ["/api/jobs", "POST"],
+      ["/api/meta", "POST"],
+      ["/api/settings", "PUT"],
+      ["/api/settings/jellyfin/test", "POST"],
+    ] as const) {
+      const res = await ctx.app.request(path, { method, body });
+      expect([path, res.status]).toEqual([path, 415]);
+    }
+    expect(existsSync(join(ctx.roots.libAnime, "Frieren"))).toBe(true);
+    expect((await ctx.app.request(`/api/jobs/${id}/retry`, { method: "POST" })).status).toBe(200);
+    expect((await ctx.app.request(`/api/jobs/${id}/cancel`, { method: "POST" })).status).toBe(200);
   });
 
   it("POST /api/library/delete recusa título com download na fila", async () => {
