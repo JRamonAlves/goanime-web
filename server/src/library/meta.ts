@@ -1,6 +1,7 @@
 // Metadados dos títulos da biblioteca: capa, ano, nota, gêneros e sinopse.
 // Vêm do Jellyfin, que já catalogou as mesmas pastas (inclusive o que não foi
-// baixado por aqui). Sem o Jellyfin, ou se ele não achou o anime, o AniList.
+// baixado por aqui). O que o Jellyfin não tem (ou sem Jellyfin): anime pelo
+// AniList; filme e série pelo Wikidata e pela Wikipédia.
 import type { LibraryMeta, MediaType, TitleMeta } from "@goanime-web/shared";
 import {
   fetchPrimaryImage,
@@ -10,6 +11,7 @@ import {
   type JellyfinSettings,
 } from "../jellyfin/index.ts";
 import { plain, type MetaService } from "../meta/index.ts";
+import type { WikiMeta, WikiService } from "../meta/wiki.ts";
 
 export interface LibraryQuery {
   /** Chave de retorno (`tipo/nome da pasta`). */
@@ -22,6 +24,7 @@ export interface LibraryQuery {
 export interface LibraryMetaOptions {
   jellyfin: () => JellyfinSettings;
   anilist?: MetaService;
+  wiki?: WikiService;
   listItems?: (opts: JellyfinOptions) => Promise<JellyfinItem[]>;
   fetchImage?: (opts: JellyfinOptions, id: string, tag?: string) => Promise<Response>;
   /** Validade da lista do Jellyfin (padrão 10 min). */
@@ -42,7 +45,12 @@ const norm = (s: string) =>
     .trim();
 
 /** Nome da pasta sem o ano no fim: `Batman Ninja (2018)` → `Batman Ninja`. */
-export const withoutYear = (name: string) => name.replace(/\s*\((?:19|20)\d{2}\)\s*$/, "").trim() || name;
+export const withoutYear = (name: string) => name.replace(YEAR_SUFFIX, "").trim() || name;
+const YEAR_SUFFIX = /\s*\(((?:19|20)\d{2})\)\s*$/;
+const yearOf = (name: string) => {
+  const m = YEAR_SUFFIX.exec(name);
+  return m ? Number(m[1]) : undefined;
+};
 
 const kindOf = (t: MediaType | JellyfinItem["type"]) => (t === "movie" || t === "Movie" ? "movie" : "show");
 
@@ -80,12 +88,21 @@ function fromJellyfin(i: JellyfinItem): LibraryMeta {
 }
 
 function fromAnilist(m: TitleMeta): LibraryMeta {
-  const meta: LibraryMeta = { source: "anilist" };
+  const meta: LibraryMeta = { source: "anilist", lang: "en" };
   if (m.year) meta.year = m.year;
   if (m.rating) meta.rating = m.rating;
   if (m.synopsis) meta.synopsis = m.synopsis;
   if (m.genres?.length) meta.genres = m.genres;
   if (m.cover) meta.imageUrl = m.cover;
+  return meta;
+}
+
+function fromWiki(m: WikiMeta): LibraryMeta {
+  const meta: LibraryMeta = { source: "wikipedia" };
+  if (m.lang !== "pt") meta.lang = m.lang;
+  if (m.year) meta.year = m.year;
+  if (m.synopsis) meta.synopsis = m.synopsis;
+  if (m.imageUrl) meta.imageUrl = m.imageUrl;
   return meta;
 }
 
@@ -133,20 +150,31 @@ export class LibraryMetaService {
     const useJellyfin = configured(s);
     const index = useJellyfin ? await this.index(s) : undefined;
     const anime: LibraryQuery[] = [];
+    const others: LibraryQuery[] = [];
     for (const q of queries) {
       const kind = kindOf(q.type);
       const hit =
         index?.byFolder.get(`${kind}:${norm(q.name)}`) ?? index?.byName.get(`${kind}:${norm(q.name)}`);
       if (hit) out.set(q.key, fromJellyfin(hit));
-      // O AniList só tem anime: filme e série sem o Jellyfin ficam sem dados.
       else if (q.type === "anime" && this.opts.anilist) anime.push(q);
+      // O AniList só tem anime: filme e série vão para a Wikipédia (também com o Jellyfin fora do ar).
+      else if (q.type !== "anime" && this.opts.wiki) others.push(q);
       // Jellyfin configurado mas fora do ar: sem resposta, o front pede de novo.
       else if (!useJellyfin || index) out.set(q.key, null);
     }
-    if (anime.length > 0 && this.opts.anilist) {
-      const found = await this.opts.anilist.lookup(anime.map((q) => ({ key: q.key, name: withoutYear(q.name) })));
-      for (const [key, meta] of found) out.set(key, meta ? fromAnilist(meta) : null);
-    }
+    const { anilist, wiki } = this.opts;
+    await Promise.all([
+      anime.length > 0 &&
+        anilist?.lookup(anime.map((q) => ({ key: q.key, name: withoutYear(q.name) }))).then((found) => {
+          for (const [key, meta] of found) out.set(key, meta ? fromAnilist(meta) : null);
+        }),
+      others.length > 0 &&
+        wiki
+          ?.lookup(others.map((q) => ({ key: q.key, kind: kindOf(q.type), name: withoutYear(q.name), year: yearOf(q.name) })))
+          .then((found) => {
+            for (const [key, meta] of found) out.set(key, meta ? fromWiki(meta) : null);
+          }),
+    ]);
     return out;
   }
 

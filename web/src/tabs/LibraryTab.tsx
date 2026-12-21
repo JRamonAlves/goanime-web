@@ -151,7 +151,11 @@ export function LibraryTab({ onSearch }: { onSearch: () => void }) {
   );
 }
 
-const SOURCE_LABEL: Record<LibraryMeta["source"], string> = { jellyfin: "Jellyfin", anilist: "AniList" };
+const SOURCE_NOTE: Record<LibraryMeta["source"], string> = {
+  jellyfin: "Sinopse e nota do Jellyfin.",
+  anilist: "Sinopse e nota do AniList.",
+  wikipedia: "Resumo da Wikipédia.",
+};
 
 function Detail({ item, meta, onClose }: { item: LibraryItem; meta?: LibraryMeta; onClose: () => void }) {
   const [more, setMore] = useState(false);
@@ -209,7 +213,7 @@ function Detail({ item, meta, onClose }: { item: LibraryItem; meta?: LibraryMeta
         <div className="mt-4">
           <p
             className={cx("text-sm leading-relaxed text-muted", !more && long && "line-clamp-5")}
-            lang={meta.source === "anilist" ? "en" : undefined}
+            lang={meta.lang}
           >
             {meta.synopsis}
           </p>
@@ -223,7 +227,7 @@ function Detail({ item, meta, onClose }: { item: LibraryItem; meta?: LibraryMeta
               {more ? "Mostrar menos" : "Ler sinopse inteira"}
             </button>
           )}
-          <p className="mt-2 text-xs text-faint">Sinopse e nota do {SOURCE_LABEL[meta.source]}.</p>
+          <p className="mt-2 text-xs text-faint">{SOURCE_NOTE[meta.source]}</p>
         </div>
       )}
       {item.seasons.length > 0 && (

@@ -131,14 +131,19 @@ export interface LibraryItem {
 
 /** Metadados de um título da biblioteca, com a capa. */
 export interface LibraryMeta {
-  /** `jellyfin`: o que o Jellyfin já catalogou (sinopse no idioma dele); `anilist`: só anime, em inglês. */
-  source: "jellyfin" | "anilist";
+  /**
+   * `jellyfin`: o que o Jellyfin já catalogou; `anilist`: anime; `wikipedia`:
+   * filme ou série que o Jellyfin não tem (resumo da Wikipédia, sem nota).
+   */
+  source: "jellyfin" | "anilist" | "wikipedia";
+  /** Idioma da sinopse quando não é o da interface (ex.: `en`). */
+  lang?: string;
   year?: number;
   /** Nota de 0 a 10, com uma casa. */
   rating?: number;
   synopsis?: string;
   genres?: string[];
-  /** Capa: `/api/library/image/…` (Jellyfin) ou a do AniList. */
+  /** Capa: `/api/library/image/…` (Jellyfin), do AniList ou da Wikipédia. */
   imageUrl?: string;
 }
 

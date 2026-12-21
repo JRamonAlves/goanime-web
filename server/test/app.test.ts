@@ -474,7 +474,7 @@ describe("biblioteca e disco", () => {
         year: 2018,
         imageUrl: `/api/library/image/${"f".repeat(32)}?tag=t1`,
       },
-      "anime/Frieren": { source: "anilist", year: 2023, rating: 9.1 },
+      "anime/Frieren": { source: "anilist", lang: "en", year: 2023, rating: 9.1 },
       "series/Nada": null,
       x: null,
     });

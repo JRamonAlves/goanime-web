@@ -45,7 +45,7 @@ Procura em todas as fontes do GoAnime de uma vez, ou só nas PT-BR, ou só em fi
 </td>
 <td align="center" width="33%">
 <h3>⭐ Nota, ano e sinopse</h3>
-Os animes ganham nota, ano, gêneros e sinopse do <a href="https://anilist.co">AniList</a>. Na biblioteca, filmes e séries ganham capa e sinopse do seu Jellyfin. Dublado ou Legendado se escolhe no painel do título.
+Os animes ganham nota, ano, gêneros e sinopse do <a href="https://anilist.co">AniList</a>. Na biblioteca, filmes e séries ganham capa e sinopse do seu Jellyfin ou, sem ele, da Wikipédia. Dublado ou Legendado se escolhe no painel do título.
 </td>
 <td align="center" width="33%">
 <h3>📦 Temporadas inteiras</h3>
@@ -169,7 +169,9 @@ A aba **Configurações** muda, sem reiniciar o container, a integração com o 
 
 No Jellyfin, a tela pede a URL e uma API key (Painel → Chaves de API), tem um botão **Testar conexão** (`GET /System/Info`) e deixa escolher o refresh depois do download: todas as bibliotecas (`POST /Library/Refresh`) ou só a do tipo baixado (`POST /Items/{id}/Refresh`), com uma biblioteca do Jellyfin para anime, uma para série e uma para filme. A API key salva nunca volta inteira para o navegador, e trocar a URL exige digitar a chave de novo.
 
-Com a integração ligada, a aba **Biblioteca** também mostra capa, ano, nota, gêneros e sinopse do que o Jellyfin já catalogou (`GET /Items`), inclusive títulos que não foram baixados pelo goanime-web. A pasta no disco é comparada com a pasta do item no Jellyfin (ou com o nome e o ano). As capas passam pelo servidor, então o navegador não precisa alcançar o Jellyfin. Anime que o Jellyfin não tem cai no AniList; filme e série sem Jellyfin ficam sem esses dados. A lista do Jellyfin é guardada por 10 minutos.
+Com a integração ligada, a aba **Biblioteca** também mostra capa, ano, nota, gêneros e sinopse do que o Jellyfin já catalogou (`GET /Items`), inclusive títulos que não foram baixados pelo goanime-web. A pasta no disco é comparada com a pasta do item no Jellyfin (ou com o nome e o ano). As capas passam pelo servidor, então o navegador não precisa alcançar o Jellyfin. Anime que o Jellyfin não tem cai no AniList; filme e série, no Wikidata e na Wikipédia (veja abaixo). A lista do Jellyfin é guardada por 10 minutos.
+
+Sem o Jellyfin (ou para o que ele não catalogou), filmes e séries da biblioteca são procurados sem chave de API no [Wikidata](https://www.wikidata.org) pelo nome da pasta, e o ano entre parênteses precisa bater. Só vale item com id de filme ou de série no TMDB. Aparecem o ano, o resumo da Wikipédia em português (ou em inglês, se não houver artigo em português) e o pôster. Série sem pôster na Wikipédia usa o do [TVmaze](https://www.tvmaze.com). Não há nota. Título com nome que só existe na pasta (ex.: uma tradução própria) pode não ser achado. `METADATA=off` também desliga essas consultas.
 
 > [!WARNING]
 > A interface não tem login: quem abre o GoAnime Web pode mudar as configurações, inclusive para onde os downloads vão. Deixe a porta só na rede local (ou na Tailscale), ou ponha na frente um proxy reverso com autenticação.
@@ -185,7 +187,7 @@ Com a integração ligada, a aba **Biblioteca** também mostra capa, ano, nota, 
 | `JELLYFIN_API_KEY` | vazio | sem ela o refresh é pulado e a integração começa desligada |
 | `BRIDGE_TIMEOUT_S` | `90` | limite de `search`/`seasons`/`episodes` |
 | `DOWNLOAD_IDLE_S` | `600` | download sem nenhum evento por esse tempo é morto e conta como falha |
-| `METADATA` | `on` | `off` desliga a busca de nota, ano e sinopse no AniList (`graphql.anilist.co`); sem ela, os cartões mostram só o que a fonte dá |
+| `METADATA` | `on` | `off` desliga a busca de nota, ano e sinopse no AniList (`graphql.anilist.co`) e, na biblioteca, no Wikidata, na Wikipédia e no TVmaze; sem ela, os cartões mostram só o que a fonte (ou o Jellyfin) dá |
 | `GOANIME_BRIDGE` | `/usr/local/bin/goanime-bridge` | caminho do bridge |
 | `PUBLIC_DIR` | `/app/public` | front compilado |
 
@@ -237,7 +239,7 @@ flowchart LR
 | `POST /api/jobs/{id}/cancel` · `POST /api/jobs/{id}/retry` · `DELETE /api/jobs/{id}` | cancelar, tentar de novo os que falharam, remover do histórico |
 | `POST /api/meta` | `{ids: [...]}` → `{id: {year, rating, synopsis, genres, episodes, status, format} \| null}`; ids ainda sem resposta ficam de fora |
 | `GET /api/library?type=anime\|series\|movie` | conteúdo das bibliotecas |
-| `POST /api/library/meta` | `{keys: ["movie/<pasta>", ...]}` → `{key: {source, year, rating, synopsis, genres, imageUrl} \| null}` (Jellyfin; AniList para anime); chaves ainda sem resposta ficam de fora |
+| `POST /api/library/meta` | `{keys: ["movie/<pasta>", ...]}` → `{key: {source, lang, year, rating, synopsis, genres, imageUrl} \| null}` (Jellyfin; AniList para anime; Wikipédia para filme e série); chaves ainda sem resposta ficam de fora |
 | `GET /api/library/image/:id?tag=` | capa de um item do Jellyfin, repassada pelo servidor |
 | `GET /api/disk` | `{freeBytes, totalBytes, minFreeBytes}` |
 
@@ -330,7 +332,7 @@ O workflow [`docker.yml`](.github/workflows/docker.yml) roda lint, testes (Node 
 - **PlutoTV** e **Pomfy** não aparecem na busca: a API pública não lista episódios nem resolve stream delas, e o player delas não é o painel da StartFlix.
 - O **AnimesDigital** não aparece na busca: a biblioteca pública devolve a página do player do Blogger, e não o vídeo.
 - O **Goyabu** fica desligado no GoAnime (responde HTTP 403). Só aparece se você ligar com `GOANIME_ENABLED_SOURCES`.
-- Nota, ano e sinopse só existem para **anime**, e a sinopse vem em inglês. Título com nome só em português (ex.: *Frieren e a Jornada para o Além*) pode não ser achado no AniList. Filmes e séries do catálogo ficam sem esses dados na busca; na biblioteca, só com o Jellyfin configurado.
+- Nota, ano e sinopse só existem para **anime**, e a sinopse vem em inglês. Título com nome só em português (ex.: *Frieren e a Jornada para o Além*) pode não ser achado no AniList. Filmes e séries do catálogo ficam sem esses dados na busca; na biblioteca, vêm do Jellyfin ou da Wikipédia.
 - O AniList aceita uns 30 pedidos por minuto. Numa busca grande, as notas chegam aos poucos, começando pelos resultados filtrados.
 - A imagem publicada é só `linux/amd64`.
 

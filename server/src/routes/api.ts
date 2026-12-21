@@ -19,6 +19,7 @@ import { BridgeError, type BridgeTitle, type GoAnime } from "../goanime/index.ts
 import { testConnection, type JellyfinOptions } from "../jellyfin/index.ts";
 import type { JobManager } from "../jobs/index.ts";
 import type { MetaQuery, MetaService } from "../meta/index.ts";
+import type { WikiService } from "../meta/wiki.ts";
 import { listLibrary, NameError, rootFor } from "../library/index.ts";
 import { LibraryMetaService, type LibraryQuery } from "../library/meta.ts";
 import { minFreeBytesOf, rootsOf, SettingsError, type SettingsStore } from "../settings/index.ts";
@@ -32,7 +33,9 @@ export interface ApiDeps {
   testJellyfin?: (opts: JellyfinOptions) => Promise<JellyfinTestResult>;
   /** Metadados (AniList). Sem ele, `/api/meta` devolve tudo sem dados. */
   meta?: MetaService;
-  /** Capa e sinopse da biblioteca (padrão: Jellyfin salvo nas configurações, com o AniList para anime). */
+  /** Filmes e séries da biblioteca que o Jellyfin não tem (Wikidata e Wikipédia). */
+  wiki?: WikiService;
+  /** Capa e sinopse da biblioteca (padrão: Jellyfin salvo nas configurações, com o AniList para anime e a Wikipédia para o resto). */
   libraryMeta?: LibraryMetaService;
   /** Validade do cache `id → ref` (padrão 1 h). */
   titleTtlMs?: number;
@@ -140,7 +143,7 @@ export function apiRoutes(deps: ApiDeps) {
   const expired = (c: Context) => c.json({ error: "Título expirado ou desconhecido. Faça a busca de novo." }, 404);
 
   const libraryMeta =
-    deps.libraryMeta ?? new LibraryMetaService({ jellyfin: () => deps.settings.get().jellyfin, anilist: deps.meta });
+    deps.libraryMeta ?? new LibraryMetaService({ jellyfin: () => deps.settings.get().jellyfin, anilist: deps.meta, wiki: deps.wiki });
 
   const api = new Hono();
 

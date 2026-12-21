@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { JellyfinItem, JellyfinSettings } from "../src/jellyfin/index.ts";
 import { LibraryMetaService, withoutYear, type LibraryQuery } from "../src/library/meta.ts";
 import { MetaService } from "../src/meta/index.ts";
+import { WikiService } from "../src/meta/wiki.ts";
 
 const quiet = () => undefined;
 const jf: JellyfinSettings = { enabled: true, url: "http://jf", apiKey: "k", refreshMode: "all", libraryIds: {} };
@@ -90,6 +91,7 @@ describe("LibraryMetaService", () => {
     const out = await svc.lookup([q("anime", "Haikyuu!!"), q("movie", "Ruptura")]);
     expect(out.get("anime/Haikyuu!!")).toEqual({
       source: "anilist",
+      lang: "en",
       year: 2014,
       rating: 8.4,
       synopsis: "Vôlei.",
@@ -146,5 +148,22 @@ describe("LibraryMetaService", () => {
     expect(withoutYear("Batman Ninja (2018)")).toBe("Batman Ninja");
     expect(withoutYear("Wicked - Parte II")).toBe("Wicked - Parte II");
     expect(withoutYear("(2018)")).toBe("(2018)");
+  });
+});
+
+describe("LibraryMetaService com a Wikipédia", () => {
+  it("filme e série que o Jellyfin não tem vão para a Wikipédia, com o ano da pasta", async () => {
+    const asked: string[] = [];
+    const wiki = new WikiService({ enabled: true });
+    wiki.lookup = async (qs) => {
+      asked.push(...qs.map((q) => `${q.kind}:${q.name}:${q.year ?? ""}`));
+      return new Map(qs.map((q) => [q.key, q.name === "Wicked" ? { lang: "pt" as const, year: 2024, synopsis: "Oz." } : null]));
+    };
+    const svc = new LibraryMetaService({ jellyfin: () => jf, listItems: async () => items, wiki, log: quiet });
+    const out = await svc.lookup([q("movie", "Wicked"), q("movie", "Marty Supreme (2025)"), q("series", "Ruptura")]);
+    expect(out.get("movie/Wicked")).toEqual({ source: "wikipedia", year: 2024, synopsis: "Oz." });
+    expect(out.get("movie/Marty Supreme (2025)")).toBeNull();
+    expect(out.get("series/Ruptura")).toMatchObject({ source: "jellyfin" });
+    expect(asked).toEqual(["movie:Wicked:", "movie:Marty Supreme:2025"]);
   });
 });
