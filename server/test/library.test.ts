@@ -155,9 +155,10 @@ describe("deleteFromLibrary", () => {
 
   it("apaga o título inteiro, com o que tiver dentro", async () => {
     const { root, has } = setup();
+    // 350 de vídeo + 5 arquivos de 10 (legenda, .nfo, miniatura, season.nfo, tvshow.nfo).
     expect(await deleteFromLibrary(root, "anime", "Frieren")).toEqual({
       deletedFiles: 4,
-      freedBytes: 350,
+      freedBytes: 400,
       removedTitle: true,
     });
     expect(has("Frieren")).toBe(false);
@@ -167,7 +168,7 @@ describe("deleteFromLibrary", () => {
   it("apaga episódios com legenda, .nfo e miniatura, e deixa o resto", async () => {
     const { root, has } = setup();
     const r = await deleteFromLibrary(root, "anime", "Frieren", [{ season: 1, episode: "1" }]);
-    expect(r).toEqual({ deletedFiles: 1, freedBytes: 100, removedTitle: false });
+    expect(r).toEqual({ deletedFiles: 1, freedBytes: 130, removedTitle: false });
     expect(has("Frieren/Season 01/Frieren S01E01.mp4")).toBe(false);
     expect(has("Frieren/Season 01/Frieren S01E01.nfo")).toBe(false);
     expect(has("Frieren/Season 01/Frieren S01E01-thumb.jpg")).toBe(false);
@@ -181,9 +182,19 @@ describe("deleteFromLibrary", () => {
 
   it("temporada sem vídeo some, com o que sobrou nela", async () => {
     const { root, has } = setup();
-    await deleteFromLibrary(root, "anime", "Frieren", [{ season: 0, episode: "1,5" }]);
+    const r = await deleteFromLibrary(root, "anime", "Frieren", [{ season: 0, episode: "1,5" }]);
+    expect(r).toEqual({ deletedFiles: 1, freedBytes: 60, removedTitle: false });
     expect(has("Frieren/Season 00")).toBe(false);
     expect(has("Frieren/tvshow.nfo")).toBe(true);
+  });
+
+  it("não apaga outro vídeo que começa com o mesmo nome", async () => {
+    const { root, has } = setup();
+    writeFileSync(join(root, "Frieren/Season 01/Frieren S01E01-S01E04.mp4"), Buffer.alloc(100));
+    const r = await deleteFromLibrary(root, "anime", "Frieren", [{ season: 1, episode: "1" }]);
+    expect(r).toEqual({ deletedFiles: 1, freedBytes: 130, removedTitle: false });
+    expect(has("Frieren/Season 01/Frieren S01E01.mp4")).toBe(false);
+    expect(has("Frieren/Season 01/Frieren S01E01-S01E04.mp4")).toBe(true);
   });
 
   it("apagar todos os episódios apaga o título", async () => {

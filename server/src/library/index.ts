@@ -210,10 +210,10 @@ export async function deleteFromLibrary(
 ): Promise<DeleteResult> {
   const titleDir = await titleDirOf(root, name);
   const videos = await titleVideos(titleDir, type);
-  const sum = (list: VideoFile[]) => list.reduce((n, v) => n + v.size, 0);
   const removeTitle = async (): Promise<DeleteResult> => {
+    const freedBytes = await treeSize(titleDir);
     await rm(titleDir, { recursive: true, force: true });
-    return { deletedFiles: videos.length, freedBytes: sum(videos), removedTitle: true };
+    return { deletedFiles: videos.length, freedBytes, removedTitle: true };
   };
   if (!episodes) return removeTitle();
   if (type === "movie") throw new LibraryError("invalid", "Filme não tem episódios: apague o título inteiro");
@@ -223,18 +223,38 @@ export async function deleteFromLibrary(
   if (targets.length === 0) throw new LibraryError("not-found", "Nenhum desses episódios está no disco");
   if (targets.length === videos.length) return removeTitle();
 
+  const targetPaths = new Set(targets.map((v) => v.path));
+  const removed = new Set<string>();
+  let freedBytes = 0;
   for (const v of targets) {
     const stem = v.name.slice(0, -extname(v.name).length);
     for (const e of await entries(v.dir)) {
-      if (e.name === v.name || (e.isFile() && (e.name.startsWith(`${stem}.`) || e.name.startsWith(`${stem}-`)))) {
-        await rm(join(v.dir, e.name), { force: true });
-      }
+      const path = join(v.dir, e.name);
+      if (!e.isFile() || removed.has(path)) continue;
+      if (!e.name.startsWith(`${stem}.`) && !e.name.startsWith(`${stem}-`)) continue;
+      // Outro vídeo com o mesmo começo (`S01E01-S01E02.mp4`) só sai se foi escolhido.
+      if (VIDEO_EXT.test(e.name) && !targetPaths.has(path)) continue;
+      freedBytes += await treeSize(path);
+      await rm(path, { force: true });
+      removed.add(path);
     }
   }
   const touched = new Set(targets.map((v) => v.dir));
   touched.delete(titleDir);
   for (const dir of touched) {
-    if (!videos.some((v) => v.dir === dir && !targets.includes(v))) await rm(dir, { recursive: true, force: true });
+    if (videos.some((v) => v.dir === dir && !targetPaths.has(v.path))) continue;
+    freedBytes += await treeSize(dir);
+    await rm(dir, { recursive: true, force: true });
   }
-  return { deletedFiles: targets.length, freedBytes: sum(targets), removedTitle: false };
+  return { deletedFiles: targets.length, freedBytes, removedTitle: false };
+}
+
+/** Bytes de um arquivo ou de uma pasta inteira, sem seguir links simbólicos. */
+async function treeSize(path: string): Promise<number> {
+  const s = await lstat(path).catch(() => undefined);
+  if (!s) return 0;
+  if (!s.isDirectory()) return s.isFile() ? s.size : 0;
+  let n = 0;
+  for (const e of await readdir(path).catch(() => [])) n += await treeSize(join(path, e));
+  return n;
 }
