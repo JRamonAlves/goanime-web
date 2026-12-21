@@ -1,6 +1,6 @@
 // Rotas da API (plano MIN-2, seção 3.4).
 import { createHash } from "node:crypto";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import type {
   CreateJobResponse,
@@ -118,6 +118,34 @@ function bridgeFailure(c: Context, err: unknown) {
   }
 }
 
+/**
+ * Pedido que muda algo só vale vindo da própria interface. Sem login, uma
+ * página de outro site aberta no mesmo navegador poderia mandar um POST
+ * `text/plain` (que não passa pelo CORS) e apagar a biblioteca. O navegador
+ * diz de onde o pedido veio em `Sec-Fetch-Site` e `Origin`; curl e scripts
+ * não mandam nenhum dos dois e passam. Corpo, só em JSON.
+ */
+export const sameOriginOnly: MiddlewareHandler = async (c, next) => {
+  if (/^(GET|HEAD|OPTIONS)$/.test(c.req.method)) return next();
+  const site = c.req.header("sec-fetch-site");
+  const origin = c.req.header("origin");
+  const foreign = site
+    ? site !== "same-origin" && site !== "none"
+    : origin !== undefined && !sameHost(origin, c.req.header("host") ?? new URL(c.req.url).host);
+  if (foreign) return c.json({ error: "Pedido de outro site recusado" }, 403);
+  const type = c.req.header("content-type");
+  if (type && !/^application\/json\b/i.test(type)) return c.json({ error: "Envie o corpo em JSON" }, 415);
+  return next();
+};
+
+function sameHost(origin: string, host: string): boolean {
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false; // inclusive `Origin: null`
+  }
+}
+
 export function apiRoutes(deps: ApiDeps) {
   const ttl = deps.titleTtlMs ?? 60 * 60 * 1000;
   const now = deps.now ?? Date.now;
@@ -142,6 +170,7 @@ export function apiRoutes(deps: ApiDeps) {
   const expired = (c: Context) => c.json({ error: "Título expirado ou desconhecido. Faça a busca de novo." }, 404);
 
   const api = new Hono();
+  api.use("*", sameOriginOnly);
 
   api.get("/search", async (c) => {
     const q = searchQuery.safeParse(c.req.query());

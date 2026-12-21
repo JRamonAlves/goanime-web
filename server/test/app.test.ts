@@ -344,7 +344,8 @@ describe("jobs", () => {
       error: "Nome inválido para o Jellyfin",
     });
     expect((await ctx.post("/api/jobs", { ...base, titleId: "zzz" })).status).toBe(404);
-    expect((await ctx.app.request("/api/jobs", { method: "POST", body: "{" })).status).toBe(400);
+    const jsonType = { "Content-Type": "application/json" };
+    expect((await ctx.app.request("/api/jobs", { method: "POST", headers: jsonType, body: "{" })).status).toBe(400);
   });
 
   it("falha → partial; retry refaz só o que falhou; DELETE remove", async () => {
@@ -498,6 +499,37 @@ describe("biblioteca e disco", () => {
     expect(ctx.libraryRefreshes).toEqual([]);
   });
 
+  it("pedido que muda algo vindo de outro site é recusado", async () => {
+    const id = await download(ctx, ["1"]);
+    await waitFor(() => ctx.jobs.get(id)?.status === "done");
+    const body = JSON.stringify({ type: "anime", name: "Frieren" });
+    const send = (headers: Record<string, string>) =>
+      ctx.json("/api/library/delete", { method: "POST", headers, body });
+    // Formulário ou fetch `no-cors` de outra página: text/plain, sem preflight.
+    expect((await send({ "Content-Type": "text/plain" })).status).toBe(415);
+    expect((await send({ "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+    expect((await send({ "Content-Type": "application/json", "Sec-Fetch-Site": "same-site" })).status).toBe(403);
+    expect((await send({ "Content-Type": "application/json", Origin: "http://mal.example" })).status).toBe(403);
+    expect((await send({ "Content-Type": "application/json", Origin: "null" })).status).toBe(403);
+    expect((await ctx.json(`/api/jobs/${id}`, { method: "DELETE", headers: { "Sec-Fetch-Site": "cross-site" } })).status).toBe(403);
+    expect(existsSync(join(ctx.roots.libAnime, "Frieren"))).toBe(true);
+    // Leitura continua aberta; a própria interface e o curl passam.
+    expect((await ctx.json("/api/library", { headers: { "Sec-Fetch-Site": "cross-site" } })).status).toBe(200);
+    const ok = await send({ "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", Origin: "http://mal.example" });
+    expect(ok.status).toBe(200);
+  });
+
+  it("pedido com Origin do mesmo host passa", async () => {
+    const id = await download(ctx, ["1"]);
+    await waitFor(() => ctx.jobs.get(id)?.status === "done");
+    const res = await ctx.app.request("http://casa.lan:8282/api/library/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://casa.lan:8282", Host: "casa.lan:8282" },
+      body: JSON.stringify({ type: "anime", name: "Frieren" }),
+    });
+    expect(res.status).toBe(200);
+  });
+
   it("POST /api/library/delete recusa título com download na fila", async () => {
     const c = await setup({ env: { FAKE_BRIDGE_DELAY_MS: "2000" } });
     const id = await download(c, ["1"]);
@@ -581,7 +613,8 @@ describe("configurações", () => {
       status: 400,
       body: { error: "Ao trocar a URL do Jellyfin, informe a API key de novo" },
     });
-    expect((await ctx.app.request("/api/settings", { method: "PUT", body: "{" })).status).toBe(400);
+    const jsonType = { "Content-Type": "application/json" };
+    expect((await ctx.app.request("/api/settings", { method: "PUT", headers: jsonType, body: "{" })).status).toBe(400);
   });
 
   it("testar conexão: com a chave digitada, ou com a salva só na URL salva", async () => {
