@@ -69,7 +69,7 @@ Baixa numa pasta temporária e só move para a biblioteca depois de passar no <c
 <tr>
 <td align="center">
 <h3>✅ Sabe o que já tem</h3>
-Títulos que você já tem aparecem com <em>Na biblioteca</em> na busca, e os episódios no disco já vêm marcados. A aba Biblioteca mostra as capas, temporadas e tamanho.
+Títulos que você já tem aparecem com <em>Na biblioteca</em> na busca, e os episódios no disco já vêm marcados. A aba Biblioteca mostra as capas, temporadas e tamanho, e apaga do disco um título inteiro ou só os episódios que você marcar.
 </td>
 <td align="center">
 <h3>📱 Celular, tema claro e escuro</h3>
@@ -174,7 +174,7 @@ Com a integração ligada, a aba **Biblioteca** também mostra capa, ano, nota, 
 Sem o Jellyfin (ou para o que ele não catalogou), filmes e séries da biblioteca são procurados sem chave de API no [Wikidata](https://www.wikidata.org) pelo nome da pasta, e o ano entre parênteses precisa bater. Só vale item com id de filme ou de série no TMDB. Aparecem o ano, o resumo da Wikipédia em português (ou em inglês, se não houver artigo em português) e o pôster. Série sem pôster na Wikipédia usa o do [TVmaze](https://www.tvmaze.com). Não há nota. Título com nome que só existe na pasta (ex.: uma tradução própria) pode não ser achado. `METADATA=off` também desliga essas consultas.
 
 > [!WARNING]
-> A interface não tem login: quem abre o GoAnime Web pode mudar as configurações, inclusive para onde os downloads vão. Deixe a porta só na rede local (ou na Tailscale), ou ponha na frente um proxy reverso com autenticação.
+> A interface não tem login: quem abre o GoAnime Web pode mudar as configurações, inclusive para onde os downloads vão, e apagar o que está na biblioteca. Pedidos que mudam algo vindos de outro site aberto no mesmo navegador são recusados (`Sec-Fetch-Site`/`Origin`), mas isso não substitui o login. Deixe a porta só na rede local (ou na Tailscale), ou ponha na frente um proxy reverso com autenticação.
 
 | Variável | Padrão | Para que serve |
 |---|---|---|
@@ -241,6 +241,7 @@ flowchart LR
 | `GET /api/library?type=anime\|series\|movie` | conteúdo das bibliotecas |
 | `POST /api/library/meta` | `{keys: ["movie/<pasta>", ...]}` → `{key: {source, lang, year, rating, synopsis, genres, imageUrl} \| null}` (Jellyfin; AniList para anime; Wikipédia para filme e série); chaves ainda sem resposta ficam de fora |
 | `GET /api/library/image/:id?tag=` | capa de um item do Jellyfin, repassada pelo servidor |
+| `POST /api/library/delete` | `{type, name, episodes?: [{season, episode}]}` → `{deletedFiles, freedBytes, removedTitle, warning?}`; sem `episodes` apaga a pasta do título; `409` com download na fila para a mesma pasta |
 | `GET /api/disk` | `{freeBytes, totalBytes, minFreeBytes}` |
 
 Os erros vêm sempre em JSON: `{"error": "mensagem"}`.

@@ -1,9 +1,10 @@
 // Rotas da API (plano MIN-2, seção 3.4).
 import { createHash } from "node:crypto";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import type {
   CreateJobResponse,
+  DeleteLibraryResponse,
   Disk,
   Episode,
   JellyfinTestResult,
@@ -16,11 +17,11 @@ import type {
   Title,
 } from "@goanime-web/shared";
 import { BridgeError, type BridgeTitle, type GoAnime } from "../goanime/index.ts";
-import { testConnection, type JellyfinOptions } from "../jellyfin/index.ts";
-import type { JobManager } from "../jobs/index.ts";
+import { testConnection, type JellyfinOptions, type RefreshResult } from "../jellyfin/index.ts";
+import { FolderBusyError, type JobManager } from "../jobs/index.ts";
 import type { MetaQuery, MetaService } from "../meta/index.ts";
 import type { WikiService } from "../meta/wiki.ts";
-import { listLibrary, NameError, rootFor } from "../library/index.ts";
+import { deleteFromLibrary, LibraryError, listLibrary, NameError, rootFor } from "../library/index.ts";
 import { LibraryMetaService, type LibraryQuery } from "../library/meta.ts";
 import { minFreeBytesOf, rootsOf, SettingsError, type SettingsStore } from "../settings/index.ts";
 
@@ -31,6 +32,8 @@ export interface ApiDeps {
   disk: () => Promise<{ freeBytes: number; totalBytes: number }>;
   /** Teste de conexão com o Jellyfin (padrão: `testConnection`). */
   testJellyfin?: (opts: JellyfinOptions) => Promise<JellyfinTestResult>;
+  /** Refresh do Jellyfin depois de apagar algo da biblioteca. Sem ele, não avisa. */
+  refresh?: (type: MediaType) => Promise<RefreshResult>;
   /** Metadados (AniList). Sem ele, `/api/meta` devolve tudo sem dados. */
   meta?: MetaService;
   /** Filmes e séries da biblioteca que o Jellyfin não tem (Wikidata e Wikipédia). */
@@ -71,6 +74,15 @@ const LIBRARY_KEY = /^(anime|series|movie)\/(.+)$/;
 const imageParams = z.object({
   id: z.string().regex(/^[0-9a-f]{32}$/i),
   tag: z.string().regex(/^[\w-]{1,64}$/).optional(),
+});
+const deleteLibraryBody = z.object({
+  type: z.enum(MEDIA_TYPES),
+  name: z.string().min(1, "Informe o título").max(300),
+  episodes: z
+    .array(z.object({ season: z.number().int().min(0).max(999), episode: episodeNumber }))
+    .min(1, "Escolha ao menos um episódio")
+    .max(5000)
+    .optional(),
 });
 const jellyfinTestBody = z.object({
   url: z.string().trim().max(500),
@@ -119,6 +131,52 @@ function bridgeFailure(c: Context, err: unknown) {
   }
 }
 
+/**
+ * Pedido que muda algo só vale vindo da própria interface. Sem login, uma
+ * página de outro site aberta no mesmo navegador poderia mandar um POST
+ * `text/plain` (que não passa pelo CORS) e apagar a biblioteca. O navegador
+ * diz de onde o pedido veio em `Sec-Fetch-Site` e `Origin`; curl e scripts
+ * não mandam nenhum dos dois e passam. Corpo, só em JSON.
+ */
+export const sameOriginOnly: MiddlewareHandler = async (c, next) => {
+  if (/^(GET|HEAD|OPTIONS)$/.test(c.req.method)) return next();
+  const site = c.req.header("sec-fetch-site");
+  const origin = c.req.header("origin");
+  const foreign = site ? site !== "same-origin" && site !== "none" : origin !== undefined && origin !== ownOrigin(c);
+  if (foreign) return c.json({ error: "Pedido de outro site recusado" }, 403);
+  const type = c.req.header("content-type");
+  if (type && !isJson(type)) return notJson(c);
+  return next();
+};
+
+const isJson = (type: string) => /^application\/json\b/i.test(type);
+const notJson = (c: Context) => c.json({ error: "Envie o corpo em JSON (Content-Type: application/json)" }, 415);
+const firstValue = (v: string | undefined) => v?.split(",")[0]?.trim() || undefined;
+
+/**
+ * Origem pública do servidor (esquema, host e porta), como o navegador a vê.
+ * Atrás de um proxy reverso com HTTPS, vem de `X-Forwarded-Proto` e
+ * `X-Forwarded-Host`: um site de fora não consegue pôr esses cabeçalhos num
+ * pedido sem preflight do CORS.
+ */
+function ownOrigin(c: Context): string | undefined {
+  const url = new URL(c.req.url);
+  const proto = firstValue(c.req.header("x-forwarded-proto")) ?? url.protocol.slice(0, -1);
+  const host = firstValue(c.req.header("x-forwarded-host")) ?? c.req.header("host") ?? url.host;
+  try {
+    return new URL(`${proto}://${host}`).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Corpo JSON do pedido; `NOT_JSON` se o Content-Type não for JSON (um `Blob` sem tipo de outro site, por exemplo). */
+const NOT_JSON = Symbol("not-json");
+async function readJson(c: Context): Promise<unknown> {
+  if (!isJson(c.req.header("content-type") ?? "")) return NOT_JSON;
+  return c.req.json().catch(() => undefined);
+}
+
 export function apiRoutes(deps: ApiDeps) {
   const ttl = deps.titleTtlMs ?? 60 * 60 * 1000;
   const now = deps.now ?? Date.now;
@@ -146,6 +204,7 @@ export function apiRoutes(deps: ApiDeps) {
     deps.libraryMeta ?? new LibraryMetaService({ jellyfin: () => deps.settings.get().jellyfin, anilist: deps.meta, wiki: deps.wiki });
 
   const api = new Hono();
+  api.use("*", sameOriginOnly);
 
   api.get("/search", async (c) => {
     const q = searchQuery.safeParse(c.req.query());
@@ -168,7 +227,9 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/meta", async (c) => {
-    const body = metaBody.safeParse(await c.req.json().catch(() => undefined));
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = metaBody.safeParse(raw);
     if (!body.success) return c.json({ error: "Envie { ids: [...] }" }, 400);
     const out: MetaResponse = {};
     const queries: MetaQuery[] = [];
@@ -212,7 +273,9 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/jobs", async (c) => {
-    const body = createJobBody.safeParse(await c.req.json().catch(() => undefined));
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = createJobBody.safeParse(raw);
     if (!body.success) return c.json({ error: zodMessage(body.error) }, 400);
     const b = body.data;
     const t = lookup(b.titleId);
@@ -256,6 +319,7 @@ export function apiRoutes(deps: ApiDeps) {
       return c.json(res, 201);
     } catch (err) {
       if (err instanceof NameError || err instanceof RangeError) return c.json({ error: err.message }, 400);
+      if (err instanceof FolderBusyError) return c.json({ error: err.message }, 409);
       throw err;
     }
   });
@@ -268,8 +332,13 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/jobs/:id/retry", async (c) => {
-    const job = await deps.jobs.retry(c.req.param("id"));
-    return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
+    try {
+      const job = await deps.jobs.retry(c.req.param("id"));
+      return job ? c.json(job) : c.json({ error: "Job não encontrado" }, 404);
+    } catch (err) {
+      if (err instanceof FolderBusyError) return c.json({ error: err.message }, 409);
+      throw err;
+    }
   });
 
   api.post("/jobs/:id/pause", async (c) => {
@@ -303,7 +372,9 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/library/meta", async (c) => {
-    const body = libraryMetaBody.safeParse(await c.req.json().catch(() => undefined));
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = libraryMetaBody.safeParse(raw);
     if (!body.success) return c.json({ error: "Envie { keys: [...] }" }, 400);
     const out: LibraryMetaResponse = {};
     const queries: LibraryQuery[] = [];
@@ -341,6 +412,27 @@ export function apiRoutes(deps: ApiDeps) {
     });
   });
 
+  // Apaga do disco. Sem login, como o resto: quem acessa a interface apaga (veja o README).
+  api.post("/library/delete", async (c) => {
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = deleteLibraryBody.safeParse(raw);
+    if (!body.success) return c.json({ error: zodMessage(body.error) }, 400);
+    const { type, name, episodes } = body.data;
+    let res: DeleteLibraryResponse;
+    try {
+      const root = rootFor(rootsOf(deps.settings.get()), type);
+      res = await deps.jobs.withFolderReserved(type, name, () => deleteFromLibrary(root, type, name, episodes));
+    } catch (err) {
+      if (err instanceof FolderBusyError) return c.json({ error: err.message }, 409);
+      if (err instanceof LibraryError) return c.json({ error: err.message }, err.kind === "invalid" ? 400 : 404);
+      throw err;
+    }
+    const r = await deps.refresh?.(type);
+    if (r && !r.ok && !r.skipped) res.warning = r.error;
+    return c.json(res);
+  });
+
   api.get("/disk", async (c) => {
     try {
       const d = await deps.disk();
@@ -354,7 +446,8 @@ export function apiRoutes(deps: ApiDeps) {
   api.get("/settings", (c) => c.json(deps.settings.view() satisfies SettingsView));
 
   api.put("/settings", async (c) => {
-    const body: unknown = await c.req.json().catch(() => undefined);
+    const body = await readJson(c);
+    if (body === NOT_JSON) return notJson(c);
     if (body === undefined) return c.json({ error: "Corpo JSON inválido" }, 400);
     try {
       await deps.settings.update(body as SettingsUpdate); // o store valida
@@ -366,7 +459,9 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   api.post("/settings/jellyfin/test", async (c) => {
-    const body = jellyfinTestBody.safeParse(await c.req.json().catch(() => undefined));
+    const raw = await readJson(c);
+    if (raw === NOT_JSON) return notJson(c);
+    const body = jellyfinTestBody.safeParse(raw);
     if (!body.success) return c.json({ error: "Informe a URL do Jellyfin" }, 400);
     const { url, apiKey } = body.data;
     const saved = deps.settings.get().jellyfin;

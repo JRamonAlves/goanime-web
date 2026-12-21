@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeError, type BridgeEvent, type DownloadRequest, type GoAnime } from "../src/goanime/index.ts";
 import type { MediaType } from "@goanime-web/shared";
 import type { RefreshResult } from "../src/jellyfin/index.ts";
-import { JobManager, JobStore, nextSpeed, type NewJob, type StoredJob } from "../src/jobs/index.ts";
+import { FolderBusyError, JobManager, JobStore, nextSpeed, type NewJob, type StoredJob } from "../src/jobs/index.ts";
 import { waitFor } from "./helpers.ts";
 
 const GB = 1024 ** 3;
@@ -19,6 +19,8 @@ class FakeGoAnime implements GoAnime {
   hang = new Set<string>();
   /** Atraso (ms) entre o abort e o fim do bridge, como um processo que demora a sair. */
   abortDelayMs = 0;
+  /** episódio → só termina (com sucesso, mesmo depois de um abort) quando a promessa resolver. */
+  holdDone = new Map<string, Promise<void>>();
 
   async search() {
     return [];
@@ -48,7 +50,9 @@ class FakeGoAnime implements GoAnime {
       if (this.fatal.has(req.episode)) return reject(new BridgeError("episode not found", "exit", 3, false));
       onEvent({ type: "progress", pct: 50, bytes: 5, totalBytes: 10 });
       writeFileSync(req.out, `video ${req.episode}`);
-      resolve({ type: "done", durationSec: 1420, bytes: 10 });
+      const hold = this.holdDone.get(req.episode);
+      if (hold) void hold.then(() => resolve({ type: "done", durationSec: 1420, bytes: 10 }));
+      else resolve({ type: "done", durationSec: 1420, bytes: 10 });
     });
   }
   count(ep: string) {
@@ -94,6 +98,49 @@ const anime = (episodes: string[], over: Partial<NewJob> = {}): NewJob => ({
   season: 1,
   episodes,
   ...over,
+});
+
+describe("JobManager e exclusão da biblioteca", () => {
+  it("withFolderReserved recusa pasta com download e segura job novo e retry até acabar", async () => {
+    const { manager, goanime } = setup();
+    goanime.fatal.add("2");
+    await manager.init();
+    const failed = await manager.create(anime(["2"]));
+    await manager.whenIdle();
+    expect(manager.writesTo("anime", "Frieren")).toBe(false);
+
+    let release!: () => void;
+    const deleting = manager.withFolderReserved("anime", "Frieren", () => new Promise<void>((r) => (release = r)));
+    await expect(manager.create(anime(["1"]))).rejects.toBeInstanceOf(FolderBusyError);
+    await expect(manager.retry(failed.id)).rejects.toBeInstanceOf(FolderBusyError);
+    await expect(manager.withFolderReserved("anime", "Frieren", async () => 1)).rejects.toBeInstanceOf(FolderBusyError);
+    // Outra pasta segue normal.
+    await manager.create(anime(["1"], { showName: "Outro" }));
+    release();
+    await deleting;
+
+    const again = await manager.create(anime(["1"]));
+    expect(manager.writesTo("anime", "Frieren")).toBe(true);
+    await expect(manager.withFolderReserved("anime", "Frieren", async () => 1)).rejects.toBeInstanceOf(FolderBusyError);
+    await manager.whenIdle();
+    expect(manager.get(again.id)!.status).toBe("done");
+    expect(await manager.withFolderReserved("anime", "Frieren", async () => 1)).toBe(1);
+  });
+
+  it("job removido no meio do download conta como gravando até o bridge sair, e não grava", async () => {
+    const { manager, goanime, roots } = setup();
+    let finish!: () => void;
+    goanime.holdDone.set("1", new Promise<void>((r) => (finish = r)));
+    await manager.init();
+    const job = await manager.create(anime(["1"]));
+    await waitFor(() => goanime.count("1") === 1);
+    expect(await manager.remove(job.id)).toBe(true);
+    expect(manager.writesTo("anime", "Frieren")).toBe(true);
+    finish();
+    await manager.whenIdle();
+    expect(manager.writesTo("anime", "Frieren")).toBe(false);
+    expect(existsSync(join(roots.libAnime, "Frieren"))).toBe(false);
+  });
 });
 
 describe("JobManager", () => {

@@ -154,6 +154,35 @@ export interface LibraryMeta {
  */
 export type LibraryMetaResponse = Record<string, LibraryMeta | null>;
 
+/** Episódio no disco, como `LibraryItem.seasons` lista. */
+export interface LibraryEpisodeRef {
+  season: number;
+  episode: string;
+}
+
+/**
+ * `POST /api/library/delete`: apaga do disco um título inteiro ou só alguns
+ * episódios. Não dá para desfazer. Recusado (409) enquanto houver download na
+ * fila para a mesma pasta.
+ */
+export interface DeleteLibraryRequest {
+  type: MediaType;
+  /** Pasta do título, como `LibraryItem.name`. */
+  name: string;
+  /** Só estes episódios (série e anime). Ausente: o título inteiro. */
+  episodes?: LibraryEpisodeRef[];
+}
+
+export interface DeleteLibraryResponse {
+  /** Vídeos apagados. */
+  deletedFiles: number;
+  freedBytes: number;
+  /** Não sobrou vídeo e a pasta do título foi apagada. */
+  removedTitle: boolean;
+  /** Aviso que não desfaz a exclusão (ex.: refresh do Jellyfin). */
+  warning?: string;
+}
+
 export interface Disk {
   freeBytes: number;
   totalBytes: number;

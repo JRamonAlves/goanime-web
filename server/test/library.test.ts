@@ -1,11 +1,13 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   cleanTitle,
+  deleteFromLibrary,
   diskSpace,
   episodePath,
+  LibraryError,
   listLibrary,
   moviePath,
   NameError,
@@ -127,5 +129,118 @@ describe("listLibrary", () => {
     const d = await diskSpace(root);
     expect(d.totalBytes).toBeGreaterThan(0);
     expect(d.freeBytes).toBeGreaterThan(0);
+  });
+});
+
+describe("deleteFromLibrary", () => {
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), "gaw-del-"));
+    const touch = (rel: string, size = 10) => {
+      const p = join(root, rel);
+      mkdirSync(join(p, ".."), { recursive: true });
+      writeFileSync(p, Buffer.alloc(size));
+    };
+    const has = (rel: string) => existsSync(join(root, rel));
+    touch("Frieren/Season 01/Frieren S01E01.mp4", 100);
+    touch("Frieren/Season 01/Frieren S01E01.nfo");
+    touch("Frieren/Season 01/Frieren S01E01-thumb.jpg");
+    touch("Frieren/Season 01/Frieren S01E01.pt.srt");
+    touch("Frieren/Season 01/Frieren S01E10.mp4", 100);
+    touch("Frieren/Season 01/Frieren S01E02.mp4", 100);
+    touch("Frieren/Season 00/Frieren S00E01 - 1.5.mp4", 50);
+    touch("Frieren/Season 00/season.nfo");
+    touch("Frieren/tvshow.nfo");
+    return { root, has };
+  };
+
+  it("apaga o título inteiro, com o que tiver dentro", async () => {
+    const { root, has } = setup();
+    // 350 de vídeo + 5 arquivos de 10 (legenda, .nfo, miniatura, season.nfo, tvshow.nfo).
+    expect(await deleteFromLibrary(root, "anime", "Frieren")).toEqual({
+      deletedFiles: 4,
+      freedBytes: 400,
+      removedTitle: true,
+    });
+    expect(has("Frieren")).toBe(false);
+    expect(await listLibrary(root, "anime")).toEqual([]);
+  });
+
+  it("apaga episódios com legenda, .nfo e miniatura, e deixa o resto", async () => {
+    const { root, has } = setup();
+    const r = await deleteFromLibrary(root, "anime", "Frieren", [{ season: 1, episode: "1" }]);
+    expect(r).toEqual({ deletedFiles: 1, freedBytes: 130, removedTitle: false });
+    expect(has("Frieren/Season 01/Frieren S01E01.mp4")).toBe(false);
+    expect(has("Frieren/Season 01/Frieren S01E01.nfo")).toBe(false);
+    expect(has("Frieren/Season 01/Frieren S01E01-thumb.jpg")).toBe(false);
+    expect(has("Frieren/Season 01/Frieren S01E01.pt.srt")).toBe(false);
+    expect(has("Frieren/Season 01/Frieren S01E10.mp4")).toBe(true);
+    expect((await listLibrary(root, "anime"))[0]!.seasons).toEqual([
+      { number: 0, episodes: ["1.5"] },
+      { number: 1, episodes: ["2", "10"] },
+    ]);
+  });
+
+  it("temporada sem vídeo some, com o que sobrou nela", async () => {
+    const { root, has } = setup();
+    const r = await deleteFromLibrary(root, "anime", "Frieren", [{ season: 0, episode: "1,5" }]);
+    expect(r).toEqual({ deletedFiles: 1, freedBytes: 60, removedTitle: false });
+    expect(has("Frieren/Season 00")).toBe(false);
+    expect(has("Frieren/tvshow.nfo")).toBe(true);
+  });
+
+  it("não apaga outro vídeo que começa com o mesmo nome", async () => {
+    const { root, has } = setup();
+    writeFileSync(join(root, "Frieren/Season 01/Frieren S01E01-S01E04.mp4"), Buffer.alloc(100));
+    const r = await deleteFromLibrary(root, "anime", "Frieren", [{ season: 1, episode: "1" }]);
+    expect(r).toEqual({ deletedFiles: 1, freedBytes: 130, removedTitle: false });
+    expect(has("Frieren/Season 01/Frieren S01E01.mp4")).toBe(false);
+    expect(has("Frieren/Season 01/Frieren S01E01-S01E04.mp4")).toBe(true);
+  });
+
+  it("apagar todos os episódios apaga o título", async () => {
+    const { root, has } = setup();
+    const r = await deleteFromLibrary(root, "anime", "Frieren", [
+      { season: 0, episode: "1.5" },
+      { season: 1, episode: "1" },
+      { season: 1, episode: "2" },
+      { season: 1, episode: "10" },
+    ]);
+    expect(r.removedTitle).toBe(true);
+    expect(has("Frieren")).toBe(false);
+  });
+
+  it("recusa nome fora da raiz, pasta escondida e link simbólico", async () => {
+    const { root, has } = setup();
+    const outside = mkdtempSync(join(tmpdir(), "gaw-fora-"));
+    writeFileSync(join(outside, "x.mp4"), "x");
+    symlinkSync(outside, join(root, "Link"));
+    for (const name of ["..", "../x", "Frieren/Season 01", ".", ".goanime-tmp", "", "a\\b"]) {
+      await expect(deleteFromLibrary(root, "anime", name)).rejects.toMatchObject({ kind: "invalid" });
+    }
+    await expect(deleteFromLibrary(root, "anime", "Link")).rejects.toMatchObject({ kind: "not-found" });
+    expect(existsSync(join(outside, "x.mp4"))).toBe(true);
+    expect(has("Frieren/Season 01/Frieren S01E02.mp4")).toBe(true);
+  });
+
+  it("título ou episódio que não está no disco", async () => {
+    const { root } = setup();
+    await expect(deleteFromLibrary(root, "anime", "Naruto")).rejects.toBeInstanceOf(LibraryError);
+    await expect(deleteFromLibrary(root, "anime", "Frieren", [{ season: 2, episode: "1" }])).rejects.toMatchObject({
+      kind: "not-found",
+    });
+  });
+
+  it("filme só sai inteiro", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gaw-del-"));
+    mkdirSync(join(root, "Divertida Mente (2015)"));
+    writeFileSync(join(root, "Divertida Mente (2015)", "Divertida Mente (2015).mp4"), Buffer.alloc(300));
+    await expect(
+      deleteFromLibrary(root, "movie", "Divertida Mente (2015)", [{ season: 1, episode: "1" }]),
+    ).rejects.toMatchObject({ kind: "invalid" });
+    expect(await deleteFromLibrary(root, "movie", "Divertida Mente (2015)")).toEqual({
+      deletedFiles: 1,
+      freedBytes: 300,
+      removedTitle: true,
+    });
   });
 });
